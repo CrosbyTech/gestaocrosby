@@ -50,7 +50,7 @@ const hojeBR = () =>
 const STATUS = {
   aguardando_avaliacao: { label: 'Aguardando Produção', cls: 'bg-amber-50 text-amber-700 ring-amber-200', icon: Wrench },
   aguardando_devolucao: { label: 'Pronta p/ Devolução RFID', cls: 'bg-blue-50 text-blue-700 ring-blue-200', icon: Broadcast },
-  em_devolucao: { label: 'No caixa (TRAFP005)', cls: 'bg-purple-50 text-purple-700 ring-purple-200', icon: Receipt },
+  em_devolucao: { label: 'Em devolução', cls: 'bg-purple-50 text-purple-700 ring-purple-200', icon: Receipt },
   concluida: { label: 'Concluída', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', icon: CheckCircle },
   cancelada: { label: 'Cancelada', cls: 'bg-gray-100 text-gray-500 ring-gray-200', icon: Prohibit },
 };
@@ -62,13 +62,19 @@ const LOCAL_INFO = {
 };
 
 const TRX_STATUS = { 1: 'Em andamento', 2: 'Encerrada', 3: 'Processo externo', 4: 'ATENDIDA', 6: 'CANCELADA' };
-// Situação exibida: FISFP082 (nota do cliente, sem transação no TOTVS) usa
-// 1 = aguardando entrada no FISFP082, 4 = já lançada.
+// Devolução com NOTA DO CLIENTE (origem "fisfp082", nome antigo): o recebimento é
+// acusado no HeadCoach (27/11/2026) — 1 = falta acusar, 4 = recebido (crédito gerado),
+// 6 = cancelado. A confirmação da operação na SEFAZ vai junto e pode ficar pendente.
+const sefazPendente = (t) => t.origem === 'fisfp082' && t.transacao_status === 4 && t.sefaz_confirmacao && t.sefaz_confirmacao.ok === false;
 const situacaoTrx = (t) =>
   t.origem === 'fisfp082'
-    ? t.transacao_status === 4
-      ? { label: 'Lançada no FISFP082', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
-      : { label: 'Receber no FISFP082', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
+    ? t.transacao_status === 6
+      ? { label: 'Cancelado', cls: 'bg-gray-100 text-gray-500 ring-gray-200' }
+      : t.transacao_status === 4
+        ? sefazPendente(t)
+          ? { label: 'Recebido · SEFAZ pendente', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
+          : { label: t.sefaz_confirmacao?.ok ? 'Recebimento confirmado' : 'Recebido', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' }
+        : { label: 'Acusar recebimento', cls: 'bg-amber-50 text-amber-700 ring-amber-200' }
     : {
         label: TRX_STATUS[t.transacao_status] || `status ${t.transacao_status}`,
         cls:
@@ -167,6 +173,9 @@ const DevolucoesMercadoria = () => {
   const [trxBusca, setTrxBusca] = useState('');
   const [trxDetalhe, setTrxDetalhe] = useState(null);
   const [trxDetLoading, setTrxDetLoading] = useState(false);
+  // devolução com nota do cliente: recebimento a acusar (modal de confirmação) e envio em andamento
+  const [acusar, setAcusar] = useState(null);
+  const [acusando, setAcusando] = useState(false);
 
   const showToast = useCallback((tipo, msg) => {
     setToast({ tipo, msg });
@@ -278,21 +287,48 @@ const DevolucoesMercadoria = () => {
     }
   };
 
-  // FISFP082: marca como lançada (status 4) ou volta para pendente (1)
-  const marcarFisfp082 = async (t, lancada) => {
+  // Nota do cliente: volta o recebimento para "falta acusar" (situação 1)
+  const reabrirRecebimento = async (t) => {
     try {
       const r = await fetch(`${API_BASE_URL}/api/devolucoes/transacoes/${t.id}/status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: lancada ? 4 : 1 }),
+        body: JSON.stringify({ status: 1 }),
       });
       const j = await r.json();
       if (!r.ok || !j.success) throw new Error(j?.message || 'Falha ao atualizar');
       carregarTransacoes();
-      setTrxDetalhe((d) => (d && d.id === t.id ? { ...d, transacao_status: lancada ? 4 : 1 } : d));
-      showToast('ok', lancada ? 'Marcada como lançada no FISFP082' : 'Voltou para pendente');
+      setTrxDetalhe((d) => (d && d.id === t.id ? { ...d, transacao_status: 1 } : d));
+      showToast('ok', 'Voltou para "acusar recebimento"');
     } catch (e) {
       showToast('erro', e.message);
+    }
+  };
+
+  // Nota do cliente: ACUSA O RECEBIMENTO no HeadCoach — confirma a operação na SEFAZ,
+  // gera o crédito do cliente pelo valor conferido e conclui a devolução. Chamar de
+  // novo num recebimento já acusado só tenta de novo a SEFAZ que ficou pendente.
+  const acusarRecebimento = async (t) => {
+    if (acusando) return;
+    setAcusando(true);
+    try {
+      const r = await fetch(`${API_BASE_URL}/api/devolucoes/transacoes/${t.id}/acusar-recebimento`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ por: userNome }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j?.message || 'Não consegui acusar o recebimento');
+      const novo = j.data?.recebimento || {};
+      carregarTransacoes();
+      carregar();
+      setTrxDetalhe((d) => (d && d.id === t.id ? { ...d, ...novo } : d));
+      setAcusar(null);
+      showToast(j.data?.sefaz?.ok ? 'ok' : 'erro', j.message || 'Recebimento acusado');
+    } catch (e) {
+      showToast('erro', e.message);
+    } finally {
+      setAcusando(false);
     }
   };
 
@@ -602,8 +638,8 @@ const DevolucoesMercadoria = () => {
                         </td>
                         <td className="px-2 py-1.5">
                           {d.status === 'em_devolucao' && !d.transacao_code ? (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 text-[10px] font-semibold bg-indigo-50 text-indigo-700 ring-indigo-200" title="Peças recebidas no HeadCoach — dar entrada no FISFP082 (aba Transações)">
-                              Recebido · FISFP082
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full ring-1 text-[10px] font-semibold bg-indigo-50 text-indigo-700 ring-indigo-200" title="Peças conferidas contra a nota do cliente — falta acusar o recebimento (aba Transações)">
+                              Conferido · acusar recebimento
                             </span>
                           ) : (
                             <Badge status={d.status} />
@@ -720,7 +756,7 @@ const DevolucoesMercadoria = () => {
                         <tr key={t.id} className={`hover:bg-gray-50/60 ${st === 6 ? 'opacity-60' : ''}`}>
                           <td className="px-2 py-1.5 font-mono font-bold text-[#000638]">
                             {t.origem === 'fisfp082' ? (
-                              <span className="inline-flex px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 text-[10px] font-sans font-bold">FISFP082</span>
+                              <span className="inline-flex px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 text-[10px] font-sans font-bold" title="Devolução com nota emitida pelo cliente">NOTA DO CLIENTE</span>
                             ) : (
                               t.transacao_code
                             )}
@@ -757,13 +793,19 @@ const DevolucoesMercadoria = () => {
                               <ListMagnifyingGlass size={12} weight="bold" /> detalhar
                             </button>
                             {t.origem === 'fisfp082' ? (
-                              t.transacao_status === 4 ? (
-                                <button onClick={() => marcarFisfp082(t, false)} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-gray-500 hover:bg-gray-100" title="Voltar para pendente de entrada no FISFP082">
-                                  reabrir
-                                </button>
+                              t.transacao_status === 6 ? null : t.transacao_status === 4 ? (
+                                sefazPendente(t) ? (
+                                  <button onClick={() => acusarRecebimento(t)} disabled={acusando} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-amber-700 ring-1 ring-amber-300 hover:bg-amber-50 disabled:opacity-50" title={`Tentar de novo a confirmação na SEFAZ: ${t.sefaz_confirmacao?.mensagem || ''}`}>
+                                    confirmar na SEFAZ
+                                  </button>
+                                ) : (
+                                  <button onClick={() => reabrirRecebimento(t)} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-gray-500 hover:bg-gray-100" title='Voltar para "acusar recebimento" (o crédito e a confirmação na SEFAZ não são desfeitos)'>
+                                    reabrir
+                                  </button>
+                                )
                               ) : (
-                                <button onClick={() => marcarFisfp082(t, true)} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-300 hover:bg-emerald-50" title="Já dei entrada no FISFP082">
-                                  lançada
+                                <button onClick={() => setAcusar(t)} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-300 hover:bg-emerald-50" title="Acusar o recebimento da nota do cliente: gera o crédito e confirma na SEFAZ">
+                                  acusar recebimento
                                 </button>
                               )
                             ) : (
@@ -789,7 +831,7 @@ const DevolucoesMercadoria = () => {
               <div className="flex items-start justify-between gap-2 mb-3">
                 <div>
                   <h3 className="text-base font-bold text-[#000638]">
-                    {trxDetalhe.origem === 'fisfp082' ? 'Recebimento (FISFP082)' : `Transação ${trxDetalhe.transacao_code}`} · empresa {trxDetalhe.empresa}
+                    {trxDetalhe.origem === 'fisfp082' ? 'Recebimento · nota do cliente' : `Transação ${trxDetalhe.transacao_code}`} · empresa {trxDetalhe.empresa}
                   </h3>
                   <p className="text-xs text-gray-500">
                     {trxDetalhe.cliente_nome || trxDetalhe.cliente_code} · operação {trxDetalhe.operacao ?? '—'} · CFOP {trxDetalhe.cfop ?? '—'} ·{' '}
@@ -899,13 +941,19 @@ const DevolucoesMercadoria = () => {
                   );
                 })()}
                 {trxDetalhe.origem === 'fisfp082' ? (
-                  trxDetalhe.transacao_status === 4 ? (
-                    <button onClick={() => marcarFisfp082(trxDetalhe, false)} className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-gray-500 ring-1 ring-gray-300 hover:bg-gray-50">
-                      reabrir (voltar p/ pendente)
-                    </button>
+                  trxDetalhe.transacao_status === 6 ? null : trxDetalhe.transacao_status === 4 ? (
+                    sefazPendente(trxDetalhe) ? (
+                      <button onClick={() => acusarRecebimento(trxDetalhe)} disabled={acusando} className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-amber-700 ring-1 ring-amber-300 hover:bg-amber-50 disabled:opacity-50 inline-flex items-center gap-1">
+                        <ArrowsClockwise size={12} /> {acusando ? 'enviando…' : 'confirmar na SEFAZ de novo'}
+                      </button>
+                    ) : (
+                      <button onClick={() => reabrirRecebimento(trxDetalhe)} className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-gray-500 ring-1 ring-gray-300 hover:bg-gray-50">
+                        reabrir (voltar p/ acusar)
+                      </button>
+                    )
                   ) : (
-                    <button onClick={() => marcarFisfp082(trxDetalhe, true)} className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-300 hover:bg-emerald-50 inline-flex items-center gap-1">
-                      <CheckCircle size={12} weight="bold" /> já lancei no FISFP082
+                    <button onClick={() => setAcusar(trxDetalhe)} className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 inline-flex items-center gap-1">
+                      <CheckCircle size={12} weight="bold" /> ACUSAR RECEBIMENTO
                     </button>
                   )
                 ) : (
@@ -918,6 +966,62 @@ const DevolucoesMercadoria = () => {
                     <Copy size={12} /> chave da nota
                   </button>
                 )}
+              </div>
+              {/* quem acusou o recebimento e o retorno da SEFAZ (nota do cliente) */}
+              {trxDetalhe.origem === 'fisfp082' && trxDetalhe.transacao_status === 4 && (trxDetalhe.recebimento_em || trxDetalhe.sefaz_confirmacao) && (
+                <div className="mt-2 rounded-xl bg-gray-50 px-3 py-2 text-[11px] text-gray-600 ring-1 ring-gray-200">
+                  {trxDetalhe.recebimento_em && (
+                    <p>
+                      Recebimento acusado por <b>{trxDetalhe.recebimento_por || '—'}</b> em {fmtDataHora(trxDetalhe.recebimento_em)} · crédito de <b>{fmtBRL(trxDetalhe.total)}</b> para o cliente.
+                    </p>
+                  )}
+                  {trxDetalhe.sefaz_confirmacao &&
+                    (trxDetalhe.sefaz_confirmacao.ok ? (
+                      <p className="text-emerald-700">
+                        SEFAZ: confirmação da operação registrada{trxDetalhe.sefaz_confirmacao.nProt ? ` · protocolo ${trxDetalhe.sefaz_confirmacao.nProt}` : ''}.
+                      </p>
+                    ) : (
+                      <p className="text-amber-700">SEFAZ: confirmação pendente — {trxDetalhe.sefaz_confirmacao.mensagem || 'sem retorno'}</p>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ───────────── Acusar recebimento (nota do cliente) ───────────── */}
+        {acusar && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" onClick={() => !acusando && setAcusar(null)}>
+            <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="shrink-0 bg-emerald-600 px-5 py-3 text-white">
+                <p className="text-base font-bold">Acusar recebimento</p>
+                <p className="truncate text-xs text-white/80">{acusar.cliente_nome || `cliente ${acusar.cliente_code}`}</p>
+              </div>
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4 text-sm text-gray-700">
+                <p>
+                  Nota do cliente <b>{acusar.nf_numero}/{acusar.nf_serie}</b> · {acusar.nf_qtd_pecas ?? '—'} peça(s) · {fmtBRL(acusar.nf_total)}
+                </p>
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 ring-1 ring-emerald-200">
+                  <p className="text-[11px] font-bold uppercase text-emerald-700">Crédito para o cliente</p>
+                  <p className="text-2xl font-extrabold tabular-nums text-emerald-800">{fmtBRL(acusar.total)}</p>
+                  <p className="text-[11px] text-emerald-700">{acusar.qtd_recebida} peça(s) conferida(s) na empresa {acusar.empresa}</p>
+                </div>
+                {(acusar.qtd_faltando > 0 || acusar.qtd_sobrando > 0) && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">
+                    Conferência com diferença: {acusar.qtd_faltando} faltando{acusar.valor_faltando ? ` (${fmtBRL(acusar.valor_faltando)})` : ''} · {acusar.qtd_sobrando} sobrando. O crédito é só do que foi conferido.
+                  </p>
+                )}
+                <p className="text-xs text-gray-500">
+                  O HeadCoach registra o recebimento, gera o crédito, conclui a devolução e envia à SEFAZ a <b>confirmação da operação</b> desta nota. A confirmação na SEFAZ não se desfaz depois de aceita.
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2 border-t border-gray-100 bg-gray-50 px-5 py-3">
+                <button onClick={() => setAcusar(null)} disabled={acusando} className="h-10 flex-1 rounded-xl text-sm font-bold text-gray-600 ring-1 ring-gray-300 hover:bg-white disabled:opacity-50">
+                  Cancelar
+                </button>
+                <button onClick={() => acusarRecebimento(acusar)} disabled={acusando} className="inline-flex h-10 flex-[2] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-60">
+                  <CheckCircle size={15} weight="bold" /> {acusando ? 'Acusando…' : 'Acusar recebimento'}
+                </button>
               </div>
             </div>
           </div>

@@ -21,8 +21,9 @@
 // a transação de entrada SÓ COM AS PEÇAS CONFERIDAS, pelo valor da nota (não
 // da tabela de preço). O que falta ou sobra NÃO entra na transação — fica
 // registrado em Devoluções de Mercadoria → Transações (recebido / faltando /
-// sobrando). Esse modo também não gera transação no TOTVS: a entrada da nota
-// do cliente é dada à mão no FISFP082.
+// sobrando). Esse modo não emite nota: o recebimento da nota do cliente é acusado
+// no HeadCoach (Devoluções de Mercadoria → Transações → "acusar recebimento"), que
+// gera o crédito e confirma a operação na SEFAZ.
 import React, {
   useState,
   useEffect,
@@ -1235,9 +1236,9 @@ const DevolucaoRFID = ({ embutido = false, solicitacao = null, onTransacaoGerada
     if (!canGenerate) return;
     setPosting(true);
     try {
-      // Devolução com nota do cliente (FISFP082): NÃO gera transação no TOTVS.
-      // O HeadCoach só confere as peças e registra o recebimento; a entrada é
-      // feita manualmente no FISFP082. Registra direto na aba Transações.
+      // Devolução com nota do cliente (origem "fisfp082", nome antigo): o HeadCoach
+      // confere as peças e registra o recebimento na aba Transações; quem tem acesso
+      // ACUSA O RECEBIMENTO ali (crédito do cliente + confirmação na SEFAZ) — 27/11/2026.
       if (nf) {
         const vend = sellers.find((sl) => String(sl.code) === String(seller));
         const totalRecebido = Number(
@@ -1709,7 +1710,7 @@ const DevolucaoRFID = ({ embutido = false, solicitacao = null, onTransacaoGerada
               <div className="flex-1 min-w-[220px]">
                 <p className="text-xs font-semibold text-[#000638]">O cliente já emitiu a nota de devolução dele?</p>
                 <p className="text-[11px] text-gray-500">
-                  Só nesse caso: busque a nota dele para conferir as peças. O HeadCoach registra o recebimento e a entrada da nota é dada no FISFP082 (não emite outra nota nem gera Credev aqui).
+                  Só nesse caso: busque a nota dele para conferir as peças. O HeadCoach não emite outra nota; o crédito do cliente sai quando o recebimento é acusado em Devoluções de Mercadoria → Transações.
                 </p>
               </div>
               <button
@@ -2405,7 +2406,7 @@ const DevolucaoRFID = ({ embutido = false, solicitacao = null, onTransacaoGerada
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
             <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 text-center">
               <CheckCircle size={44} weight="fill" className="mx-auto mb-2 text-emerald-500" />
-              <h3 className="text-lg font-bold text-[#000638]">Peças recebidas no HeadCoach</h3>
+              <h3 className="text-lg font-bold text-[#000638]">Peças conferidas contra a nota</h3>
               <p className="mt-2 text-sm text-gray-600">
                 {trx.conf.conferidas} peça(s) conferida(s){' '}
                 {trx.conf.faltando > 0 && <span className="text-amber-700">· {trx.conf.faltando} faltando </span>}
@@ -2420,9 +2421,9 @@ const DevolucaoRFID = ({ embutido = false, solicitacao = null, onTransacaoGerada
               </p>
 
               <p className="mt-3 text-xs text-amber-800 bg-amber-50 rounded-xl p-2.5 ring-1 ring-amber-200 text-left">
-                Esta devolução <b>não gera transação no TOTVS</b>. Dê entrada da(s) nota(s) do cliente pelo{' '}
-                <b>FISFP082</b>. O recebimento, com o que foi conferido, faltou e sobrou, ficou salvo em{' '}
-                <b>Devoluções de Mercadoria → aba Transações</b>.
+                A conferência ficou salva. Falta <b>acusar o recebimento</b> da(s) nota(s) do cliente em{' '}
+                <b>Devoluções de Mercadoria → aba Transações</b>: é ali que o HeadCoach gera o crédito do cliente, conclui a devolução e confirma a
+                operação na SEFAZ. Não precisa dar entrada em outro sistema.
               </p>
 
               <div className="mt-4 space-y-1.5">
