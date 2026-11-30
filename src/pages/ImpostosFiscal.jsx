@@ -55,16 +55,19 @@ function Card({ title, value, sub, tone = 'gray' }) {
 function Celula({ cell, onInfo }) {
   if (!cell) return <td className="px-2 py-1 text-center text-gray-300">—</td>;
   const realizado = cell.origem === 'realizado';
+  const origem = realizado ? 'realizado' : 'provisão';
+  const credor = !cell.valor && cell.saldoCredor > 0;
+  const cor = credor ? 'text-violet-700' : realizado ? 'text-emerald-700' : 'text-amber-700';
   return (
     <td className="px-2 py-1 text-right whitespace-nowrap">
       <button
         type="button"
         onClick={() => onInfo(cell)}
-        className={`inline-flex flex-col items-end leading-tight ${realizado ? 'text-emerald-700' : 'text-amber-700'} hover:underline`}
-        title={realizado ? 'Realizado (SPED)' : 'Provisão (estimativa pelas notas)'}
+        className={`inline-flex flex-col items-end leading-tight ${cor} ${credor ? 'bg-violet-50 rounded px-1' : ''} hover:underline`}
+        title={`${credor ? 'Saldo credor, nada a recolher · ' : ''}${realizado ? 'Realizado (SPED)' : 'Provisão (estimativa pelas notas)'}`}
       >
-        <span className="font-semibold">{fmtMoedaCurta(cell.valor)}</span>
-        <span className="text-[9px] uppercase tracking-wide opacity-70">{realizado ? 'realizado' : 'provisão'}</span>
+        <span className="font-semibold">{fmtMoedaCurta(credor ? cell.saldoCredor : cell.valor)}</span>
+        <span className="text-[9px] uppercase tracking-wide opacity-70">{credor ? `credor · ${origem}` : origem}</span>
       </button>
     </td>
   );
@@ -292,7 +295,7 @@ export default function ImpostosFiscal() {
       <div className="mb-3 rounded-lg px-3 py-2 text-[11px] bg-blue-50 text-blue-800 border border-blue-200 flex items-start gap-2">
         <Info size={14} className="mt-0.5 shrink-0" />
         <span>
-          <b>Provisão</b> = estimativa pelas notas do TOTVS (ICMS das saídas − das entradas). <b>Realizado</b> = valor oficial do SPED EFD ICMS/IPI (registro E110). O realizado sempre prevalece sobre a provisão do mesmo mês.
+          <b>Provisão</b> = estimativa pelas notas do TOTVS (ICMS das saídas − das entradas). <b>Realizado</b> = valor oficial do SPED EFD ICMS/IPI (registro E110). O realizado sempre prevalece sobre a provisão do mesmo mês. <b className="text-violet-700">Saldo credor</b> (roxo) = nada a recolher no mês: não entra nos totais e é descontado na provisão do mês seguinte.
         </span>
       </div>
 
@@ -357,19 +360,26 @@ export default function ImpostosFiscal() {
               </div>
             </div>
             <div className="text-2xl font-bold text-[#000638] mb-3">{fmtMoeda(detalhe.valor)}</div>
+            {detalhe.saldoCredor > 0 && (
+              <div className="mb-3 rounded-lg px-3 py-2 text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200">
+                Saldo credor para o mês seguinte: {fmtMoeda(detalhe.saldoCredor)}
+              </div>
+            )}
             {detalhe.detalhe && (
               <div className="text-xs text-gray-600 space-y-1 border-t border-gray-100 pt-2">
                 {detalhe.origem === 'provisao' ? (
                   <>
                     <div className="flex justify-between"><span>Débito (ICMS saídas)</span><span className="font-semibold">{fmtMoeda(detalhe.detalhe.debito)}</span></div>
                     <div className="flex justify-between"><span>Crédito (ICMS entradas)</span><span className="font-semibold">{fmtMoeda(detalhe.detalhe.credito)}</span></div>
-                    <div className="flex justify-between border-t border-gray-100 pt-1"><span>Saldo a recolher</span><span className="font-bold">{fmtMoeda(detalhe.detalhe.saldo)}</span></div>
+                    <div className="flex justify-between"><span>Saldo credor do mês anterior</span><span className="font-semibold">{fmtMoeda(detalhe.saldoAnterior || 0)}</span></div>
+                    <div className="flex justify-between border-t border-gray-100 pt-1"><span>Saldo a recolher</span><span className="font-bold">{fmtMoeda(detalhe.valor)}</span></div>
                     <div className="text-[10px] text-gray-400 pt-1">{detalhe.detalhe.notas} notas consideradas</div>
                   </>
                 ) : (
                   <>
                     <div className="flex justify-between"><span>Total de débitos</span><span className="font-semibold">{fmtMoeda(detalhe.detalhe.sped?.total_debitos)}</span></div>
                     <div className="flex justify-between"><span>Total de créditos</span><span className="font-semibold">{fmtMoeda(detalhe.detalhe.sped?.total_creditos)}</span></div>
+                    <div className="flex justify-between"><span>Saldo credor do mês anterior</span><span className="font-semibold">{fmtMoeda(detalhe.saldoAnterior)}</span></div>
                     <div className="flex justify-between"><span>Saldo apurado</span><span className="font-semibold">{fmtMoeda(detalhe.detalhe.sped?.saldo_apurado)}</span></div>
                     <div className="flex justify-between border-t border-gray-100 pt-1"><span>ICMS a recolher</span><span className="font-bold">{fmtMoeda(detalhe.detalhe.sped?.icms_recolher)}</span></div>
                     {detalhe.detalhe.arquivo && <div className="text-[10px] text-gray-400 pt-1">Arquivo: {detalhe.detalhe.arquivo}</div>}
