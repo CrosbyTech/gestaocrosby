@@ -14,6 +14,8 @@
 // venda do cupom e a troca confere contra ESSA venda — a NF-e de devolução
 // referencia a nota original e o cupom anota o que foi trocado.
 import { useAoAtivarAba } from '../components/AppTabs/TabContext';
+import { useAtendimentoEmAndamento, AtendimentosModal } from '../components/pdv/AtendimentoEmAndamento';
+import { ClockCounterClockwise } from '@phosphor-icons/react';
 import React, {
   useState,
   useEffect,
@@ -491,6 +493,11 @@ const PDVCrosby = () => {
   const [showConfig, setShowConfig] = useState(false);
   const [showCadastro, setShowCadastro] = useState(false);
   const [showMovimento, setShowMovimento] = useState(false);
+  // ATENDIMENTO EM ANDAMENTO (27/11/2026): lista da loja, pagamento em preenchimento e o que volta depois de recuperar a venda
+  const [showAtendimentos, setShowAtendimentos] = useState(false);
+  const [pagRascunho, setPagRascunho] = useState(null);
+  const restaurarRef = useRef(null); // { clienteCode, cashback, trocaFeita, pagamentos }
+  const atendimentoRef = useRef(null);
   // Tela cheia e tema (escuro/claro) do PDV
   const rootRef = useRef(null);
   const [telaCheia, setTelaCheia] = useState(false);
@@ -741,6 +748,13 @@ const PDVCrosby = () => {
         );
         const jb = await rb.json();
         setCashback({ balance: jb?.data?.balance || 0, cpf: cpf || null, porEmpresa: jb?.data?.porEmpresa || [], headcoach: jb?.data?.headcoach || null });
+        // venda em andamento recuperada: o cashback volta marcado como estava
+        const rec = restaurarRef.current;
+        if (rec?.cashback && String(rec.clienteCode) === String(customer.code)) {
+          setCashbackUsar(!!rec.cashback.usar);
+          setCashbackValor(rec.cashback.valor || '');
+          rec.cashback = null;
+        }
       } catch {
         setCashback({ balance: 0, cpf: null });
       }
@@ -1176,6 +1190,77 @@ const PDVCrosby = () => {
     processedEpcs.current = new Set();
   }, []);
 
+  // ─── ATENDIMENTO EM ANDAMENTO (Yago, 27/11/2026) ─────────────────────────
+  // O carrinho fica guardado enquanto a venda é montada (no aparelho e no
+  // servidor): se a tela recarregar ou o app fechar, a venda volta igual; a loja
+  // vê as vendas em andamento, retoma em outro aparelho e fica o log.
+  // (components/pdv/AtendimentoEmAndamento.jsx · /api/pdv-atendimentos)
+  const estadoAtendimento = useMemo(
+    () =>
+      items.length === 0
+        ? null
+        : {
+            v: 1,
+            branch: String(branch || ''),
+            seller: String(seller || ''),
+            tipoVenda,
+            customer: customer || null,
+            clienteCpf: cashback?.cpf || null,
+            items,
+            globalDiscount,
+            descModo,
+            descontoLiberado,
+            cashback: { usar: cashbackUsar, valor: cashbackValor },
+            cupomTroca,
+            trocaFeita,
+            pagamentos: pagamentoOpen ? pagRascunho : null,
+          },
+    [items, branch, seller, tipoVenda, customer, cashback?.cpf, globalDiscount, descModo, descontoLiberado, cashbackUsar, cashbackValor, cupomTroca, trocaFeita, pagamentoOpen, pagRascunho],
+  );
+  const aplicarAtendimento = useCallback((est) => {
+    restaurarRef.current = { clienteCode: est.customer?.code ?? null, cashback: est.cashback || null, trocaFeita: est.trocaFeita || null, pagamentos: est.pagamentos || null };
+    if (est.branch && String(est.branch) !== String(branchRef.current)) setBranch(String(est.branch));
+    if (est.seller) setSeller(String(est.seller));
+    if (est.tipoVenda) setTipoVenda(est.tipoVenda);
+    setResultado(null);
+    setPagamentoOpen(false);
+    setEtapa('');
+    setCustomer(est.customer || null);
+    setItems(Array.isArray(est.items) ? est.items : []);
+    processedEpcs.current = new Set((est.items || []).flatMap((i) => i.epcs || []));
+    setGlobalDiscount(est.globalDiscount || '');
+    setDescModo(est.descModo || 'pct');
+    setDescontoLiberado(est.descontoLiberado || null);
+    setCupomTroca(est.cupomTroca || null);
+    cashbackGeradoRef.current = false;
+  }, []);
+  const atendimento = useAtendimentoEmAndamento({
+    ativo: !!user?.id && !!branch,
+    empresa: branch,
+    estado: estadoAtendimento,
+    resumo: {
+      tipoVenda: temVenda ? tipoSaida || null : 'troca',
+      vendedor: { code: seller || null, nome: sellers.find((x) => String(x.code) === String(seller))?.name || null },
+      cliente: customer ? { code: customer.code, nome: customer.name, cpfCnpj: cashback?.cpf || null } : null,
+      qtdPecas: items.reduce((t, i) => t + qtyOf(i), 0),
+      total: r2(temVenda ? totals.total : totals.troca),
+    },
+    etapa: pagamentoOpen ? 'pagamento' : 'montando',
+    aplicar: aplicarAtendimento,
+    limparTela: novaVenda,
+    showToast,
+    pausado: hcBusy,
+  });
+  atendimentoRef.current = atendimento;
+  // vendas paradas há mais de 5 minutos em outro aparelho: o botão "Em andamento" chama atenção
+  const atendimentosParados = atendimento.outros.filter((a) => a.minutosParado >= 5).length;
+  // o app do PDV não pergunta sobre atualização no meio de uma venda
+  const temCarrinho = items.length > 0;
+  useEffect(() => {
+    window.pdv?.vendaEmAndamento?.(temCarrinho);
+    return () => window.pdv?.vendaEmAndamento?.(false);
+  }, [temCarrinho]);
+
   // ─── Pode finalizar? ─────────────────────────────────────────────────────
   // NFC-e pode ser sem cliente; NF-e e TROCA exigem cliente identificado. Na
   // TROCA todas as peças têm que ter sido achadas nas compras do cliente.
@@ -1215,6 +1300,13 @@ const PDVCrosby = () => {
     setTrocaFeita(null);
     setPagInicial(null);
   }, [customer?.code, branch]);
+  // venda em andamento recuperada: a troca já registrada neste atendimento volta depois da limpeza acima
+  useEffect(() => {
+    const rec = restaurarRef.current;
+    if (!rec?.trocaFeita || String(rec.clienteCode) !== String(customer?.code)) return;
+    setTrocaFeita(rec.trocaFeita);
+    rec.trocaFeita = null;
+  }, [customer?.code, branch]);
 
   // pagamentos já preenchidos: Credev (da troca) + a diferença numa forma comum
   const pagamentosComCredev = (totalVenda, credev) => {
@@ -1236,7 +1328,13 @@ const PDVCrosby = () => {
       return;
     }
     if (temVenda && trocaFeita) setPagInicial(pagamentosComCredev(r2(totals.total), Math.min(trocaFeita.total, Number(saldos?.credev) || 0)));
-    else setPagInicial(null);
+    else {
+      // venda recuperada: o pagamento volta como estava sendo preenchido, se ainda fecha com o total
+      const guardados = restaurarRef.current?.pagamentos;
+      const fecha = Array.isArray(guardados) && guardados.length > 0 && Math.abs(guardados.reduce((t, p) => t + (Number(p.valor) || 0), 0) - r2(totals.total)) < 0.011;
+      setPagInicial(temVenda && fecha ? guardados : null);
+      if (restaurarRef.current) restaurarRef.current.pagamentos = null;
+    }
     setPagamentoOpen(true);
   };
   const finalizarAgoraRef = useRef(finalizarAgora);
@@ -1410,6 +1508,7 @@ const PDVCrosby = () => {
       const j = await r.json();
       if (!r.ok || !j.success) {
         showToast('erro', j?.message || (tipo === 'troca' ? 'Falha ao registrar a troca' : 'Falha ao registrar a venda'));
+        atendimentoRef.current?.anotar('pagamento_recusado', { motivo: j?.message || `HTTP ${r.status}`, tipo });
         // troca recusada no servidor (a compra mudou): mostra o motivo em cada peça
         if (j?.error === 'TROCA_SEM_COMPRA' && j?.details?.itens) {
           setPagamentoOpen(false);
@@ -1521,6 +1620,7 @@ const PDVCrosby = () => {
         trocaVendaId: troca?.venda?.id || null,
       });
       if (!venda) return false;
+      atendimentoRef.current?.finalizar(venda.id); // a venda está gravada: o atendimento deixa de estar em andamento
       setPagamentoOpen(false);
       setPagInicial(null);
       setTrocaFeita(null);
@@ -1620,6 +1720,7 @@ const PDVCrosby = () => {
       setEtapa('Registrando a troca e emitindo a NF-e de devolução…');
       const vTroca = await registrar({ tipo: 'troca', lista: itensTroca });
       if (!vTroca) return;
+      atendimentoRef.current?.anotar('troca_registrada', { vendaId: vTroca.id });
       beep(true);
       // a troca está gravada: as peças dela saem do carrinho (ficam as da venda)
       setItems((prev) => prev.filter((i) => !i.troca));
@@ -1650,6 +1751,7 @@ const PDVCrosby = () => {
         if (!temVenda) {
           const vTroca = await registrar({ tipo: 'troca', lista: itensTroca });
           if (!vTroca) return;
+          atendimentoRef.current?.finalizar(vTroca.id);
           setPagamentoOpen(false);
           beep(true);
           const res = await emitirResultado(vTroca);
@@ -2022,6 +2124,15 @@ const PDVCrosby = () => {
             title={telaCheia ? 'Sair da tela cheia' : 'Tela cheia'}
           >
             {telaCheia ? <CornersIn size={16} weight="bold" /> : <CornersOut size={16} weight="bold" />}
+          </button>
+          <button
+            data-em-andamento
+            onClick={() => setShowAtendimentos(true)}
+            disabled={!branch}
+            className={`h-9 px-2.5 rounded-lg text-xs font-semibold shadow-sm disabled:opacity-40 inline-flex items-center gap-1 ${atendimentosParados ? 'bg-amber-400 text-[#000638] ring-1 ring-amber-500 animate-pulse' : 'text-[#000638] bg-white ring-1 ring-gray-200 hover:bg-gray-50'}`}
+            title="Vendas que ficaram em andamento nesta loja (a tela reiniciou, o app fechou…): retome de onde parou"
+          >
+            <ClockCounterClockwise size={14} weight="bold" /> Em andamento{atendimento.outros.length ? ` (${atendimento.outros.length})` : ''}
           </button>
           <button
             onClick={() => setShowVendas(true)}
@@ -2551,6 +2662,7 @@ const PDVCrosby = () => {
             busy={hcBusy}
             onConfirm={finalizarHeadcoach}
             onClose={() => !hcBusy && setPagamentoOpen(false)}
+            onPagamentos={setPagRascunho}
           />
         )}
         {/* VENDA | TROCA em andamento: trava a tela e diz em que passo está */}
@@ -2685,6 +2797,22 @@ const PDVCrosby = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {showAtendimentos && (
+          <AtendimentosModal
+            empresa={branch}
+            empresaNome={branches.find((b) => String(b.cd_empresa) === String(branch))?.nm_grupoempresa || null}
+            idAtual={atendimento.idAtual}
+            carrinhoVazio={items.length === 0}
+            onRetomar={atendimento.retomar}
+            onDescartar={atendimento.descartar}
+            onClose={() => {
+              setShowAtendimentos(false);
+              atendimento.recarregarAbertos();
+            }}
+            showToast={showToast}
+          />
         )}
 
         {showCadastro && (

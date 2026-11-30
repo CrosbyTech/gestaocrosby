@@ -71,7 +71,7 @@ const fmtData = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/'
 
 // VENDA | TROCA: `inicial` traz os pagamentos já preenchidos (Credev gerado pela
 // troca + a diferença) e `trocaFeita` a troca registrada neste atendimento.
-export default function PagamentoModal({ total, tipoVenda, notasTroca = [], saldos = null, temCliente = false, inicial = null, trocaFeita = null, bluecard = null, busy, onConfirm, onClose }) {
+export default function PagamentoModal({ total, tipoVenda, notasTroca = [], saldos = null, temCliente = false, inicial = null, trocaFeita = null, bluecard = null, busy, onConfirm, onClose, onPagamentos = null }) {
   const troca = tipoVenda === 'troca';
   const [pags, setPags] = useState(() =>
     troca
@@ -81,6 +81,10 @@ export default function PagamentoModal({ total, tipoVenda, notasTroca = [], sald
         : [{ forma: 'pix', valor: round2(total), parcelas: 1, bandeira: '', nsu: '', autorizacao: '' }],
   );
   const [erro, setErro] = useState('');
+  // atendimento em andamento (27/11/2026): o PDV guarda o que está sendo preenchido aqui
+  useEffect(() => {
+    onPagamentos?.(pags.map((p) => ({ forma: p.forma, valor: p.valor, parcelas: p.parcelas, bandeira: p.bandeira, nsu: p.nsu, autorizacao: p.autorizacao })));
+  }, [pags]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ─── BlueCard: limite, pedido de aprovação e acompanhamento ───────────────
   // bc = { limite, pedindo, compraId, status: pendente|aprovada|recusada|cancelada|expirada, expiraEm, valor, parcelas, vencimentos, erro }
