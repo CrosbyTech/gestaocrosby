@@ -81,7 +81,8 @@ export default function ImpostosFiscal() {
   const [msg, setMsg] = useState(null);
   const [mesCalc, setMesCalc] = useState(new Date().getMonth() + 1);
   const [calculando, setCalculando] = useState(false);
-  const [importando, setImportando] = useState(false);
+  const [importando, setImportando] = useState(null); // { atual, total } durante a importação
+  const [resultadoSped, setResultadoSped] = useState(null); // uma linha por arquivo importado
   const [detalhe, setDetalhe] = useState(null);
   const fileRef = useRef(null);
 
@@ -127,26 +128,48 @@ export default function ImpostosFiscal() {
     }
   };
 
-  const importarSped = async (file) => {
-    if (!file) return;
-    setImportando(true);
+  const enviarSped = async (file) => {
+    const fd = new FormData();
+    fd.append('arquivo', file);
+    const headers = await authHeaders();
+    const resp = await fetch(`${API_BASE_URL}/api/fiscal-impostos/sped/importar`, { method: 'POST', headers, body: fd });
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok || j.success === false) throw new Error(j.message || `HTTP ${resp.status}`);
+    return j.data.resultados;
+  };
+
+  // Um arquivo por vez: o erro de um não impede a importação dos outros.
+  const importarSped = async (files) => {
+    if (!files.length) return;
+    setResultadoSped(null);
+    const linhas = [];
+    const jaImportado = new Map(); // empresa-ano-mês → arquivo deste lote
     try {
-      const fd = new FormData();
-      fd.append('arquivo', file);
-      const headers = await authHeaders();
-      const resp = await fetch(`${API_BASE_URL}/api/fiscal-impostos/sped/importar`, { method: 'POST', headers, body: fd });
-      const j = await resp.json();
-      if (!resp.ok || j.success === false) throw new Error(j.message || `HTTP ${resp.status}`);
-      const ok = j.data.resultados.filter((r) => r.ok).length;
-      const falhas = j.data.resultados.filter((r) => !r.ok);
-      aviso(`SPED importado: ${ok}/${j.data.periodos} períodos como realizado${falhas.length ? ` (${falhas.length} ignorados)` : ''}`);
-      if (falhas.length) console.warn('SPED — períodos ignorados:', falhas);
+      for (const [idx, file] of files.entries()) {
+        setImportando({ atual: idx + 1, total: files.length });
+        try {
+          for (const r of await enviarSped(file)) {
+            const periodo = `${MESES[r.mes - 1] || r.mes}/${r.ano}`;
+            const empresa = r.cd_empresa ? `${r.cd_empresa} ${r.nm_empresa || ''}`.trim() : r.nome || r.cnpj;
+            const linha = { arquivo: file.name, ok: r.ok, texto: `${empresa} · ${periodo} · ${r.ok ? fmtMoeda(r.valor) : r.erro}` };
+            if (r.ok) {
+              const chave = `${r.cd_empresa}-${r.ano}-${r.mes}`;
+              if (jaImportado.has(chave)) {
+                linha.repetido = true;
+                linha.texto += ` — substituiu o valor de ${jaImportado.get(chave)} (mesma empresa e mês)`;
+              }
+              jaImportado.set(chave, file.name);
+            }
+            linhas.push(linha);
+          }
+        } catch (e) {
+          linhas.push({ arquivo: file.name, ok: false, texto: e.message });
+        }
+      }
+      setResultadoSped({ arquivos: files.length, linhas });
       carregar();
-    } catch (e) {
-      aviso(e.message, 'erro');
     } finally {
-      setImportando(false);
-      if (fileRef.current) fileRef.current.value = '';
+      setImportando(null);
     }
   };
 
@@ -215,14 +238,47 @@ export default function ImpostosFiscal() {
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-gray-600 mb-1">SPED (realizado)</label>
-              <button type="button" className={btnPrim} onClick={() => fileRef.current?.click()} disabled={importando}>
-                {importando ? <Spinner size={14} className="animate-spin" /> : <UploadSimple size={14} />} Importar SPED
+              <button type="button" className={btnPrim} onClick={() => fileRef.current?.click()} disabled={!!importando} title="Dá para selecionar vários arquivos de uma vez">
+                {importando ? <Spinner size={14} className="animate-spin" /> : <UploadSimple size={14} />}
+                {importando ? `Importando ${importando.atual} de ${importando.total}…` : 'Importar SPED'}
               </button>
-              <input ref={fileRef} type="file" accept=".txt,.sped,.efd" className="hidden" onChange={(e) => importarSped(e.target.files?.[0])} />
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept=".txt,.sped,.efd"
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = ''; // permite escolher os mesmos arquivos de novo
+                  importarSped(files);
+                }}
+              />
             </div>
           </div>
         )}
       </div>
+
+      {/* resultado da importação do SPED, arquivo por arquivo */}
+      {resultadoSped && (
+        <div className="mb-4 rounded-xl border border-gray-200 bg-white p-3 text-xs">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className="font-bold text-[#000638]">
+              SPED: {resultadoSped.arquivos} arquivo(s) · {resultadoSped.linhas.filter((l) => l.ok).length} período(s) importado(s)
+              {resultadoSped.linhas.some((l) => !l.ok) && ` · ${resultadoSped.linhas.filter((l) => !l.ok).length} com erro`}
+            </span>
+            <button type="button" className={btnSec} onClick={() => setResultadoSped(null)}>Fechar</button>
+          </div>
+          <ul className="max-h-60 overflow-y-auto space-y-1">
+            {resultadoSped.linhas.map((l, i) => (
+              <li key={i} className={`flex items-start gap-2 ${!l.ok ? 'text-rose-700' : l.repetido ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {l.ok && !l.repetido ? <CheckCircle size={14} className="mt-0.5 shrink-0" /> : <Warning size={14} className="mt-0.5 shrink-0" />}
+                <span className="break-all"><b>{l.arquivo}</b>: {l.texto}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* cards resumo */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
