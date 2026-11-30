@@ -13,6 +13,7 @@
 // e Devoluções — GET /api/hc/transacoes (exige login).
 // ============================================================================
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ListMagnifyingGlass,
   MagnifyingGlass,
@@ -358,7 +359,9 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
     }
   };
 
-  return (
+  // direto no body: o backdrop-blur da janela da transação prende o "fixed" nela, e
+  // com a página rolada até a Nota fiscal esta janela abria fora da tela
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#000638]/60 p-3" onMouseDown={(e) => e.target === e.currentTarget && !emitindo && onFechar()}>
       <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
@@ -454,7 +457,8 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
