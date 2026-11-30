@@ -15,6 +15,8 @@
 // referencia a nota original e o cupom anota o que foi trocado.
 import { useAoAtivarAba } from '../components/AppTabs/TabContext';
 import { useAtendimentoEmAndamento, AtendimentosModal } from '../components/pdv/AtendimentoEmAndamento';
+import FreteModal, { nomeDaTransportadora } from '../components/pdv/FreteModal';
+import { Truck } from '@phosphor-icons/react';
 import { ClockCounterClockwise } from '@phosphor-icons/react';
 import React, {
   useState,
@@ -495,6 +497,9 @@ const PDVCrosby = () => {
   const [showMovimento, setShowMovimento] = useState(false);
   // ATENDIMENTO EM ANDAMENTO (27/11/2026): lista da loja, pagamento em preenchimento e o que volta depois de recuperar a venda
   const [showAtendimentos, setShowAtendimentos] = useState(false);
+  // FRETE (30/11/2026): { transportadora: BEE|UBER|CORREIOS, valor } — soma no total, entra no pagamento e vai para a nota
+  const [frete, setFrete] = useState(null);
+  const [showFrete, setShowFrete] = useState(false);
   const [pagRascunho, setPagRascunho] = useState(null);
   const restaurarRef = useRef(null); // { clienteCode, cashback, trocaFeita, pagamentos }
   const atendimentoRef = useRef(null);
@@ -1153,9 +1158,12 @@ const PDVCrosby = () => {
     const pedido = String(cashbackValor).trim() === '' ? cashbackDisponivel : parseFloat(String(cashbackValor).replace(',', '.'));
     const cashbackAplicado =
       cashbackUsar && cashbackDisponivel > 0 && pedido > 0 ? r2(Math.min(pedido, cashbackDisponivel)) : 0;
-    const total = base - cashbackAplicado;
+    // frete: só existe com peças de venda; não entra em desconto nem em cashback
+    const freteValor = itensVenda.length > 0 ? r2(frete?.valor || 0) : 0;
+    const total = base - cashbackAplicado + freteValor;
     return {
       qty,
+      frete: freteValor,
       subtotal,
       discounts,
       cashbackDisponivel,
@@ -1165,10 +1173,12 @@ const PDVCrosby = () => {
       aPagar: r2(Math.max(0, total - troca)),
       sobra: r2(Math.max(0, troca - total)),
     };
-  }, [items, itensVenda, itensTroca, cashback, cashbackUsar, cashbackValor, precoDe]);
+  }, [items, itensVenda, itensTroca, cashback, cashbackUsar, cashbackValor, precoDe, frete]);
 
   const novaVenda = useCallback(() => {
     setItems([]);
+    setFrete(null);
+    setShowFrete(false);
     setCustomer(null);
     setResultado(null);
     setPagamentoOpen(false);
@@ -1187,6 +1197,7 @@ const PDVCrosby = () => {
 
   const limpar = useCallback(() => {
     setItems([]);
+    setFrete(null);
     processedEpcs.current = new Set();
   }, []);
 
@@ -1213,9 +1224,10 @@ const PDVCrosby = () => {
             cashback: { usar: cashbackUsar, valor: cashbackValor },
             cupomTroca,
             trocaFeita,
+            frete,
             pagamentos: pagamentoOpen ? pagRascunho : null,
           },
-    [items, branch, seller, tipoVenda, customer, cashback?.cpf, globalDiscount, descModo, descontoLiberado, cashbackUsar, cashbackValor, cupomTroca, trocaFeita, pagamentoOpen, pagRascunho],
+    [items, branch, seller, tipoVenda, customer, cashback?.cpf, globalDiscount, descModo, descontoLiberado, cashbackUsar, cashbackValor, cupomTroca, trocaFeita, frete, pagamentoOpen, pagRascunho],
   );
   const aplicarAtendimento = useCallback((est) => {
     restaurarRef.current = { clienteCode: est.customer?.code ?? null, cashback: est.cashback || null, trocaFeita: est.trocaFeita || null, pagamentos: est.pagamentos || null };
@@ -1232,6 +1244,7 @@ const PDVCrosby = () => {
     setDescModo(est.descModo || 'pct');
     setDescontoLiberado(est.descontoLiberado || null);
     setCupomTroca(est.cupomTroca || null);
+    setFrete(est.frete?.valor > 0 ? est.frete : null);
     cashbackGeradoRef.current = false;
   }, []);
   const atendimento = useAtendimentoEmAndamento({
@@ -1272,7 +1285,9 @@ const PDVCrosby = () => {
     seller &&
     (!temVenda || tipoSaida) &&
     items.every((i) => qtyOf(i) > 0 && (i.troca || i.unit > 0));
-  const canGenerate = prontoBase && (!temVenda || tipoSaida === 'nfce' || customer) && (!temTroca || (customer && trocaOk));
+  // venda com frete é entrega: a nota leva o endereço do cliente
+  const freteSemCliente = temVenda && totals.frete > 0 && !customer;
+  const canGenerate = prontoBase && !freteSemCliente && (!temVenda || tipoSaida === 'nfce' || customer) && (!temTroca || (customer && trocaOk));
   // por que o botão está travado (aparece embaixo dele)
   const motivoBloqueio = !branch || !seller
     ? 'Preencha empresa e vendedor.'
@@ -1288,6 +1303,8 @@ const PDVCrosby = () => {
             ? 'Não consegui conferir as compras do cliente. Mexa na lista para tentar de novo.'
             : temTroca && !trocaOk
               ? 'Há peça que o cliente não comprou ou já devolveu: tire-a da troca.'
+              : freteSemCliente
+                ? 'Venda com frete exige o cliente identificado: a nota sai com o endereço de entrega.'
               : temVenda && tipoSaida === 'nfe' && !customer
                 ? 'NF-e exige cliente identificado.'
                 : itensVenda.some((i) => !(i.unit > 0))
@@ -1494,6 +1511,8 @@ const PDVCrosby = () => {
         itens,
         pagamentos,
         cashbackUsado: cb,
+        // frete da venda: soma no total e vai para a nota com a transportadora
+        ...(tipo !== 'troca' && frete?.valor > 0 ? { frete: { valor: r2(frete.valor), transportadora: frete.transportadora } } : {}),
         // venda feita junto com uma troca (VENDA | TROCA): amarra uma na outra
         trocaVendaId,
         // troca de presente: confere contra a venda do cupom e anota o uso
@@ -1523,7 +1542,7 @@ const PDVCrosby = () => {
       }
       return j.data;
     },
-    [branches, branch, sellers, seller, fiscalCfg, customer, cashback, user, showToast, precoDe, cupomTroca],
+    [branches, branch, sellers, seller, fiscalCfg, customer, cashback, user, showToast, precoDe, cupomTroca, frete],
   );
 
   // ─── CUPOM DE TROCA (presente): lê o código/QR e abre as peças da venda ────
@@ -1665,7 +1684,7 @@ const PDVCrosby = () => {
       if (res.nota?.status === 'autorizada') {
         beep(true);
         const gerado = await gerarCashback({
-          total: Number(venda.total),
+          total: Number(venda.total) - (Number(venda.frete) || 0), // o frete não gera cashback
           customerCode: customer?.code,
           origem: `venda HeadCoach ${venda.id} (PDV Crosby)`,
           vendaId: venda.id,
@@ -1793,7 +1812,7 @@ const PDVCrosby = () => {
       setResultado({ ...res, troca: resultado.troca, vendaPendente: resultado.vendaPendente && !autorizou });
       if (autorizou && resultado.venda.tipo_venda !== 'troca') {
         await gerarCashback({
-          total: Number(res.venda.total),
+          total: Number(res.venda.total) - (Number(res.venda.frete) || 0), // o frete não gera cashback
           customerCode: res.venda.cliente_code,
           origem: `venda HeadCoach ${res.venda.id} (PDV Crosby)`,
           vendaId: res.venda.id,
@@ -2448,6 +2467,23 @@ const PDVCrosby = () => {
               )}
             </div>
 
+            {/* Frete (30/11/2026): valor + transportadora; soma no total e vai para a nota */}
+            <div className="rounded-lg ring-1 ring-gray-200 p-2" data-frete>
+              <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">Frete</p>
+              <button
+                type="button"
+                data-frete-abrir
+                onClick={() => setShowFrete(true)}
+                disabled={!temVenda}
+                title={temVenda ? 'Frete da venda: transportadora (Bee, Uber, Correios) e valor' : 'Adicione as peças da venda para informar o frete'}
+                className={`w-full h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 ${totals.frete > 0 ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-300 hover:bg-sky-100' : 'text-[#000638] ring-1 ring-gray-300 hover:bg-gray-50'}`}
+              >
+                <Truck size={14} weight="bold" />
+                {totals.frete > 0 ? `${nomeDaTransportadora(frete?.transportadora).toUpperCase()} · ${fmtBRL(totals.frete)} · alterar` : 'Frete'}
+              </button>
+              {freteSemCliente && <p className="mt-1 text-[10px] font-semibold text-amber-700">Selecione o cliente: a nota com frete leva o endereço de entrega.</p>}
+            </div>
+
             {/* Resumo da transação */}
             <div className="rounded-lg ring-1 ring-gray-200 p-2">
               <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">Resumo da transação</p>
@@ -2472,6 +2508,12 @@ const PDVCrosby = () => {
                   <div className="flex justify-between text-emerald-600 font-medium">
                     <span>Cashback</span>
                     <span className="tabular-nums">− {fmtBRL(totals.cashbackAplicado)}</span>
+                  </div>
+                )}
+                {totals.frete > 0 && (
+                  <div className="flex justify-between text-sky-700 font-medium" data-frete-resumo>
+                    <span>Frete ({nomeDaTransportadora(frete?.transportadora)})</span>
+                    <span className="tabular-nums">+ {fmtBRL(totals.frete)}</span>
                   </div>
                 )}
                 {combinado ? (
@@ -2797,6 +2839,22 @@ const PDVCrosby = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {showFrete && (
+          <FreteModal
+            frete={frete}
+            temCliente={!!customer}
+            onSalvar={(f) => {
+              setFrete(f);
+              setShowFrete(false);
+            }}
+            onTirar={() => {
+              setFrete(null);
+              setShowFrete(false);
+            }}
+            onClose={() => setShowFrete(false)}
+          />
         )}
 
         {showAtendimentos && (

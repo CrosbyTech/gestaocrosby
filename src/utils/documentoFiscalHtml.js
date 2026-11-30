@@ -126,6 +126,7 @@ export function gerarHtmlCupomNFCe({ nota, venda, emitente }) {
   <div class="row"><span>Qtd. total de itens</span><span>${venda.qtd_pecas}</span></div>
   <div class="row"><span>Subtotal</span><span>${fmtBRL(venda.subtotal)}</span></div>
   ${Number(venda.desconto) > 0 ? `<div class="row"><span>Descontos</span><span>-${fmtBRL(venda.desconto)}</span></div>` : ''}
+  ${Number(venda.frete) > 0 ? `<div class="row"><span>Frete${venda.transporte?.servico ? ` (${venda.transporte.servico})` : ''}</span><span>${fmtBRL(venda.frete)}</span></div>` : ''}
   ${Number(venda.cashback_usado) > 0 ? `<div class="row"><span>Cashback utilizado (incluso nos descontos)</span><span>${fmtBRL(venda.cashback_usado)}</span></div>` : ''}
   <div class="row b tot"><span>VALOR A PAGAR</span><span>${fmtBRL(venda.total)}</span></div>
   <hr/>
@@ -224,7 +225,7 @@ export function gerarHtmlDanfeNFe({ nota, venda, emitente }) {
   <div class="box grid">
     <div>
       <div class="lbl">Totais</div>
-      <div>Produtos: <b>${fmtBRL(venda.subtotal)}</b> · Descontos: <b>${fmtBRL(venda.desconto)}</b> · Total da nota: <b>${fmtBRL(venda.total)}</b></div>
+      <div>Produtos: <b>${fmtBRL(venda.subtotal)}</b> · Descontos: <b>${fmtBRL(venda.desconto)}</b>${Number(venda.frete) > 0 ? ` · Frete${venda.transporte?.servico ? ` (${venda.transporte.servico})` : ''}: <b>${fmtBRL(venda.frete)}</b>` : ''} · Total da nota: <b>${fmtBRL(venda.total)}</b></div>
     </div>
     <div>
       <div class="lbl">Pagamento</div>
