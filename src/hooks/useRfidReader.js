@@ -19,7 +19,14 @@
 //     `readmode serial`: o leitor lê sozinho e manda uma linha por etiqueta,
 //     `<epc em hexa>[ campos opcionais]<fim de linha>`. Potência: `readpower`
 //     (0 a 15 dBm no modo autônomo). `readtag on|off` liga/desliga a leitura.
-//     Se estiver em modo transparente (Mercury API), `$off` volta ao autônomo.
+//     MODO TRANSPARENTE (como veio o da loja, conferido no aparelho em
+//     30/11/2026): não aceita texto, só o protocolo ThingMagic/Mercury —
+//     quadro `FF len opcode dados CRC`, resposta `FF len opcode status(2) dados
+//     CRC` (CRC-16 CCITT por nibble). O hook confere protocolo (0x63) e antena
+//     (0x61), lê a faixa de potência (0x62 01: até 27 dBm) e fica no ciclo
+//     limpar (0x2A) → ler 250 ms (0x22; status 0400 = nenhuma etiqueta) → buscar
+//     as etiquetas (0x29). Potência: 0x62 / 0x92, em centésimos de dBm. Só
+//     conversa com DTR ligado. O `$off` do manual NÃO tirou o aparelho desse modo.
 //
 // Entrega os EPCs lidos via callback onRead e reconecta sozinho se o aparelho
 // cair da USB (a permissão persiste no navegador / é dada pelo app PDV).
@@ -117,7 +124,7 @@ export function frameBat(cmd, data = []) {
 }
 
 // Potência do leitor: faixa de cada modelo (dBm) e onde a preferência fica guardada
-export const POTENCIA_LEITOR = { bat: { min: 0, max: 30 }, chainway: { min: 1, max: 30 }, acura: { min: 0, max: 15 } };
+export const POTENCIA_LEITOR = { bat: { min: 0, max: 30 }, chainway: { min: 1, max: 30 }, acura: { min: 0, max: 15 }, acuraTm: { min: 0, max: 27 } };
 const PREF_POTENCIA = 'rfid_leitor_potencia';
 const lerPreferencia = () => {
   try {
@@ -233,7 +240,76 @@ export function epcsDoFrameChainway(f) {
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ─── Acura HexaPad (Web Serial, comandos em texto) ───────────────────────────
+// ─── Acura HexaPad (Web Serial: texto no modo autônomo, ThingMagic no transparente) ──
+const PREF_MODO_ACURA = 'rfid_acura_modo';
+const modoAcuraPreferido = () => {
+  try {
+    return localStorage.getItem(PREF_MODO_ACURA) === 'tm' ? 'tm' : 'texto';
+  } catch {
+    return 'texto';
+  }
+};
+const guardarModoAcura = (m) => {
+  try {
+    localStorage.setItem(PREF_MODO_ACURA, m);
+  } catch {
+    /* sem localStorage: tudo bem */
+  }
+};
+// CRC-16 do protocolo ThingMagic (CCITT por nibble, começa em 0xFFFF) sobre len + opcode + dados
+const TM_CRC = [0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7, 0x8108, 0x9129, 0xa14a, 0xb16b, 0xc18c, 0xd1ad, 0xe1ce, 0xf1ef];
+function crcTm(bytes) {
+  let c = 0xffff;
+  for (const x of bytes) {
+    c = (((c << 4) | (x >> 4)) ^ TM_CRC[c >> 12]) & 0xffff;
+    c = (((c << 4) | (x & 15)) ^ TM_CRC[c >> 12]) & 0xffff;
+  }
+  return c;
+}
+export function frameTm(op, data = []) {
+  const corpo = [data.length, op, ...data];
+  const c = crcTm(corpo);
+  return new Uint8Array([0xff, ...corpo, c >> 8, c & 0xff]);
+}
+// Quadros de resposta no buffer: FF len opcode status(2) dados(len) CRC(2)
+export function framesTm(buf) {
+  const frames = [];
+  let i = 0;
+  while (i < buf.length) {
+    if (buf[i] !== 0xff) {
+      i += 1;
+      continue;
+    }
+    if (i + 2 > buf.length) break;
+    const total = buf[i + 1] + 7;
+    if (i + total > buf.length) break;
+    const c = crcTm(buf.slice(i + 1, i + total - 2));
+    if (((c >> 8) & 0xff) !== buf[i + total - 2] || (c & 0xff) !== buf[i + total - 1]) {
+      i += 1;
+      continue;
+    }
+    frames.push({ op: buf[i + 2], status: (buf[i + 3] << 8) | buf[i + 4], data: buf.slice(i + 5, i + total - 2) });
+    i += total;
+  }
+  return { frames, rest: buf.slice(i) };
+}
+// Etiquetas da resposta do 0x29 pedido sem metadados: flags(2) opção(1) quantidade(1) e,
+// por etiqueta, tamanho em bits(2) + PC(2) [+ XPC(2)] + EPC + CRC(2)
+export function epcsDoLoteTm(d) {
+  const epcs = [];
+  const n = d[3] || 0;
+  let p = 4;
+  for (let k = 0; k < n && p + 2 <= d.length; k += 1) {
+    const tam = ((d[p] << 8) | d[p + 1]) >> 3;
+    p += 2;
+    if (tam < 6 || p + tam > d.length) break;
+    const xpc = d[p] & 0x02 ? 2 : 0;
+    const epc = d.slice(p + 2 + xpc, p + tam - 2);
+    if (epc.length >= 2) epcs.push(toHex(epc));
+    p += tam;
+  }
+  return epcs;
+}
 export const ACURA_USB = { vendorId: 0x03eb, productId: 0x2000 };
 const ACURA_BAUD = 115200;
 function ehPortaAcura(port) {
@@ -594,13 +670,25 @@ export default function useRfidReader(onRead) {
     }
   }, []);
 
-  // ─── Sessão do Acura HexaPad (Web Serial, texto) ───────────────────────────
+  // ─── Sessão do Acura HexaPad (Web Serial) ──────────────────────────────────
+  // Dois modos do aparelho, mesma porta: TRANSPARENTE (protocolo ThingMagic, o
+  // hook manda ler e busca as etiquetas) e AUTÔNOMO (comandos em texto; o leitor
+  // lê sozinho e manda uma linha por etiqueta). A sonda descobre em qual está.
   const runAcuraSession = useCallback(
     async (port) => {
       await port.open({ baudRate: ACURA_BAUD });
       portRef.current = port;
       let respondeu = null; // null = sondando, true = leitor falando, false = mudo
-      let congelou = null; // aviso quando o leitor recusou a configuração
+      let congelou = null; // aviso quando o leitor parou ou recusou a configuração
+      let vivo = true;
+      let modoAtual = null; // 'tm' | 'texto' depois da sonda (antes disso, os dois leitores de resposta valem)
+      // últimas trocas com o leitor, para diagnóstico: window.__rfidDiag no Console
+      const diag = [];
+      const anotar = (t) => {
+        diag.push(`${new Date().toISOString().slice(11, 23)} ${t}`);
+        if (diag.length > 80) diag.shift();
+      };
+      if (typeof window !== 'undefined') window.__rfidDiag = diag;
 
       try {
         try {
@@ -613,26 +701,31 @@ export default function useRfidReader(onRead) {
         writerRef.current = writer;
         const enc = new TextEncoder();
         const dec = new TextDecoder();
-        let espera = null; // { eco, resolve }: comando aguardando a resposta
-        let fila = Promise.resolve();
-        // Manda um comando e devolve a linha de resposta (null se o leitor não respondeu).
-        // O leitor ecoa o que recebe: a linha igual ao comando é o eco, não a resposta.
+        const encerrar = (aviso) => {
+          if (aviso) congelou = aviso;
+          readerRef.current?.cancel().catch(() => {});
+        };
+
+        // ── modo autônomo: comandos em texto ──
+        let esperaTexto = null; // { eco, resolve }
+        let filaTexto = Promise.resolve();
         const comando = (texto, ms = 900) => {
-          const vez = fila.then(
+          const vez = filaTexto.then(
             () =>
               new Promise((resolve) => {
                 const e = { eco: texto.toLowerCase(), resolve };
-                espera = e;
+                esperaTexto = e;
                 setTimeout(() => {
-                  if (espera === e) {
-                    espera = null;
+                  if (esperaTexto === e) {
+                    esperaTexto = null;
                     resolve(null);
                   }
                 }, ms);
+                anotar(`> ${texto}`);
                 writer.write(enc.encode(`${texto}\r`)).catch(() => resolve(null));
               }),
           );
-          fila = vez.catch(() => {});
+          filaTexto = vez.catch(() => {});
           return vez;
         };
         const aoReceberLinha = (bruta) => {
@@ -643,74 +736,196 @@ export default function useRfidReader(onRead) {
             emitEpc(epc);
             return;
           }
-          if (espera && linha.toLowerCase() !== espera.eco) {
-            const e = espera;
-            espera = null;
+          anotar(`< ${linha.slice(0, 80)}`);
+          if (esperaTexto && linha.toLowerCase() !== esperaTexto.eco) {
+            const e = esperaTexto;
+            esperaTexto = null;
             e.resolve(linha);
           }
         };
-        const lerAcura = async () => {
-          const r = await comando('readpower');
-          const n = parseFloat(String(r || '').replace(',', '.'));
-          if (!Number.isFinite(n)) throw new Error('o leitor não informou a potência');
-          return Math.round(n);
+
+        // ── modo transparente: quadros ThingMagic ──
+        let esperaTm = null; // { op, resolve }
+        let filaTm = Promise.resolve();
+        const tm = (op, data = [], ms = 800) => {
+          const vez = filaTm.then(
+            () =>
+              new Promise((resolve) => {
+                const e = { op, resolve };
+                esperaTm = e;
+                setTimeout(() => {
+                  if (esperaTm === e) {
+                    esperaTm = null;
+                    resolve(null);
+                  }
+                }, ms);
+                const quadro = frameTm(op, data);
+                if (op !== 0x22 && op !== 0x29 && op !== 0x2a) anotar(`> ${toHex(quadro)}`);
+                writer.write(quadro).catch(() => resolve(null));
+              }),
+          );
+          filaTm = vez.catch(() => {});
+          return vez;
         };
-        const leitorAcura = {
-          modelo: 'acura',
-          ...POTENCIA_LEITOR.acura,
-          ler: lerAcura,
-          definir: async (dbm) => {
-            const r = await comando(`readpower ${dbm}`, 1500);
-            if (!r) throw new Error('o leitor não respondeu ao comando de potência');
-            if (/out of range/i.test(r)) throw new Error(`este leitor não aceita ${dbm} dBm (vai de 0 a ${POTENCIA_LEITOR.acura.max})`);
-            if (!/^ok/i.test(r)) throw new Error(`o leitor recusou a potência (${r})`);
-            return lerAcura();
-          },
-          aoDesligar: () => writer.write(enc.encode('readtag off\r')),
+        const aoReceberQuadro = (f) => {
+          if (f.op !== 0x22 && f.op !== 0x29 && f.op !== 0x2a) anotar(`< op ${f.op.toString(16)} status ${f.status.toString(16)} ${toHex(f.data)}`);
+          if (esperaTm && esperaTm.op === f.op) {
+            const e = esperaTm;
+            esperaTm = null;
+            e.resolve(f);
+          }
         };
 
-        // Sonda e configura: pergunta o modo; mudo → tenta sair do modo transparente;
-        // qualquer modo que não seja "serial" é trocado (o modo teclado digitaria o
-        // EPC no campo que estiver com o cursor).
+        // Autônomo: tira do modo teclado (digitaria o EPC onde estiver o cursor),
+        // liga a leitura e deixa a régua de potência (0 a 15 dBm nesse modo).
+        const seguirEmTexto = async (modo) => {
+          if (!/^serial$/i.test(modo)) {
+            const r = await comando('readmode serial', 2000);
+            if (!r || !/^ok/i.test(r)) {
+              encerrar(`O HexaPad não aceitou passar para o modo de leitura pela porta serial (resposta: ${r || 'nenhuma'}). Tire o cabo USB do leitor e recoloque.`);
+              return;
+            }
+          }
+          const lendo = await comando('readtag');
+          if (!lendo || !/^on$/i.test(lendo)) await comando('readtag on', 1500);
+          if (!vivo || !keepReadingRef.current) return;
+          const ler = async () => {
+            const r = await comando('readpower');
+            const n = parseFloat(String(r || '').replace(',', '.'));
+            if (!Number.isFinite(n)) throw new Error('o leitor não informou a potência');
+            return Math.round(n);
+          };
+          setStatus('conectado');
+          setError('');
+          leitorRef.current = {
+            modelo: 'acura',
+            ...POTENCIA_LEITOR.acura,
+            ler,
+            definir: async (dbm) => {
+              const r = await comando(`readpower ${dbm}`, 1500);
+              if (!r) throw new Error('o leitor não respondeu ao comando de potência');
+              if (/out of range/i.test(r)) throw new Error(`este leitor não aceita ${dbm} dBm (vai de 0 a ${POTENCIA_LEITOR.acura.max})`);
+              if (!/^ok/i.test(r)) throw new Error(`o leitor recusou a potência (${r})`);
+              return ler();
+            },
+            aoDesligar: () => writer.write(enc.encode('readtag off\r')),
+          };
+          iniciarPotencia();
+        };
+
+        // Transparente: confere protocolo e antena, descobre a faixa de potência e
+        // fica no ciclo limpar → ler 250 ms → buscar as etiquetas.
+        const seguirEmTm = async () => {
+          const proto = await tm(0x63);
+          if (proto && proto.status === 0 && !(proto.data[0] === 0x00 && proto.data[1] === 0x05)) await tm(0x93, [0x00, 0x05]);
+          const ant = await tm(0x61, [0x00]);
+          if (ant && ant.status === 0 && !(ant.data[0] === 0x01 && ant.data[1] === 0x01)) await tm(0x91, [0x01, 0x01]);
+          // potência em centésimos de dBm; com a opção 01 vêm também o máximo e o mínimo do aparelho
+          let max = POTENCIA_LEITOR.acuraTm.max;
+          const lim = await tm(0x62, [0x01]);
+          if (lim && lim.status === 0 && lim.data.length >= 5) max = Math.max(1, Math.min(30, Math.floor(((lim.data[3] << 8) | lim.data[4]) / 100)));
+          if (!vivo || !keepReadingRef.current) return;
+          const ler = async () => {
+            const r = await tm(0x62, [0x00]);
+            if (!r || r.status !== 0 || r.data.length < 3) throw new Error('o leitor não informou a potência');
+            return Math.round(((r.data[1] << 8) | r.data[2]) / 100);
+          };
+          setStatus('conectado');
+          setError('');
+          leitorRef.current = {
+            modelo: 'acura',
+            min: POTENCIA_LEITOR.acuraTm.min,
+            max,
+            ler,
+            definir: async (dbm) => {
+              const c = Math.round(dbm * 100);
+              const r = await tm(0x92, [(c >> 8) & 0xff, c & 0xff], 1200);
+              if (!r) throw new Error('o leitor não respondeu ao comando de potência');
+              if (r.status !== 0) throw new Error(`o leitor recusou a potência (código ${r.status.toString(16)})`);
+              return ler();
+            },
+          };
+          iniciarPotencia();
+          let semResposta = 0;
+          while (vivo && keepReadingRef.current && portRef.current === port) {
+            await tm(0x2a, [], 600);
+            const lido = await tm(0x22, [0x00, 0x00, 0x00, 0x00, 0xfa], 1500);
+            if (!vivo) break;
+            if (!lido) {
+              semResposta += 1;
+              if (semResposta >= 4) {
+                encerrar('O HexaPad parou de responder. Tire o cabo USB do leitor e recoloque — ele volta sozinho.');
+                return;
+              }
+              continue;
+            }
+            semResposta = 0;
+            // status 0400 = nenhuma etiqueta nesta leitura
+            if (lido.status === 0) {
+              const total = lido.data.length >= 7 ? (lido.data[5] << 8) | lido.data[6] : lido.data[lido.data.length - 1] || 0;
+              let vistos = 0;
+              for (let volta = 0; volta < 8 && vistos < total; volta += 1) {
+                const lote = await tm(0x29, [0x00, 0x00, 0x00], 800);
+                if (!lote || lote.status !== 0) break;
+                const epcs = epcsDoLoteTm(lote.data);
+                if (!epcs.length) break;
+                vistos += epcs.length;
+                epcs.forEach(emitEpc);
+              }
+            } else if (lido.status !== 0x0400) {
+              anotar(`leitura recusada: status ${lido.status.toString(16)}`);
+            }
+            await dormir(120);
+          }
+        };
+
+        // Sonda: primeiro o modo em que este computador viu o leitor por último.
         (async () => {
           try {
-            await dormir(150);
+            await dormir(200);
             const modos = /^(hid|hidserial|serial|transparent)$/i;
-            let modo = await comando('readmode', 1000);
-            if (!modo || !modos.test(modo)) modo = await comando('readmode', 1000);
-            if (!modo || !modos.test(modo)) {
-              await writer.write(enc.encode('$off\r'));
-              await dormir(1200);
-              modo = await comando('readmode', 1200);
+            const tentarTexto = async () => {
+              await writer.write(enc.encode('\r')); // esvazia o que tiver ficado na linha
+              await dormir(150);
+              const m = await comando('readmode', 900);
+              return m && modos.test(m) ? m : null;
+            };
+            const tentarTm = async () => {
+              const v = await tm(0x03, [], 600);
+              return !!v && v.status === 0;
+            };
+            let modo = null;
+            let emTm = false;
+            if (modoAcuraPreferido() === 'tm') {
+              emTm = await tentarTm();
+              if (!emTm) modo = await tentarTexto();
+            } else {
+              modo = await tentarTexto();
+              if (!modo) emTm = await tentarTm();
             }
-            if (!keepReadingRef.current || portRef.current !== port) return;
-            if (!modo || !modos.test(modo)) {
+            if (!modo && !emTm) {
+              emTm = await tentarTm();
+              if (!emTm) modo = await tentarTexto();
+            }
+            if (!vivo || !keepReadingRef.current || portRef.current !== port) return;
+            if (!modo && !emTm) {
               respondeu = false;
-              readerRef.current?.cancel().catch(() => {});
+              encerrar(null);
               return;
             }
             respondeu = true;
-            if (!/^serial$/i.test(modo)) {
-              const r = await comando('readmode serial', 2000);
-              if (!r || !/^ok/i.test(r)) {
-                congelou = `O HexaPad não aceitou passar para o modo de leitura pela porta serial (resposta: ${r || 'nenhuma'}). Tire o cabo USB do leitor e recoloque.`;
-                readerRef.current?.cancel().catch(() => {});
-                return;
-              }
-            }
-            const lendo = await comando('readtag');
-            if (!lendo || !/^on$/i.test(lendo)) await comando('readtag on', 1500);
-            if (!keepReadingRef.current || portRef.current !== port) return;
-            setStatus('conectado');
-            setError('');
-            leitorRef.current = leitorAcura;
-            iniciarPotencia();
-          } catch {
-            /* porta caiu no meio da sonda — o loop de leitura encerra a sessão */
+            modoAtual = emTm ? 'tm' : 'texto';
+            guardarModoAcura(modoAtual);
+            anotar(emTm ? 'modo transparente' : `modo autônomo (${modo})`);
+            if (emTm) await seguirEmTm();
+            else await seguirEmTexto(modo);
+          } catch (e) {
+            anotar(`erro na sessão: ${e?.message || e}`);
           }
         })();
 
         let pendente = '';
+        let bytes = new Uint8Array(0);
         while (keepReadingRef.current && port.readable) {
           const reader = port.readable.getReader();
           readerRef.current = reader;
@@ -718,11 +933,23 @@ export default function useRfidReader(onRead) {
             for (;;) {
               const { value, done } = await reader.read();
               if (done) break;
-              pendente += dec.decode(value, { stream: true });
-              const linhas = pendente.split(/[\r\n]+/);
-              pendente = linhas.pop();
-              if (pendente.length > 600) pendente = '';
-              linhas.forEach(aoReceberLinha);
+              // quadros do modo transparente
+              if (modoAtual !== 'texto') {
+                const junto = new Uint8Array(bytes.length + value.length);
+                junto.set(bytes);
+                junto.set(value, bytes.length);
+                const { frames, rest } = framesTm(junto);
+                bytes = rest.length > 1024 ? new Uint8Array(0) : rest;
+                frames.forEach(aoReceberQuadro);
+              }
+              // linhas do modo autônomo
+              if (modoAtual !== 'tm') {
+                pendente += dec.decode(value, { stream: true });
+                const linhas = pendente.split(/[\r\n]+/);
+                pendente = linhas.pop();
+                if (pendente.length > 600) pendente = '';
+                linhas.forEach(aoReceberLinha);
+              }
             }
             break; // stream fechado sem erro (cancel do disconnect)
           } finally {
@@ -730,6 +957,7 @@ export default function useRfidReader(onRead) {
           }
         }
       } finally {
+        vivo = false;
         try {
           writerRef.current?.releaseLock();
         } catch {
