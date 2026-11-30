@@ -12,6 +12,15 @@
 //     no meio do inventário faz o leitor parar (0x8D 01). Validado no aparelho
 //     real em 12/11/2026.
 //
+//  3) Acura HexaPad-10 USB (HID Global, módulo M7E) — Web Serial. Porta "AC01v2
+//     UHF Reader" (USB 03EB:2000), 115200 bps, comandos em TEXTO terminados por
+//     <CR> (guia do usuário, FCC ID 2A7XUHEXAPAD10, seção 8.4–8.6). De fábrica
+//     vem em `readmode hid` (digita o EPC como teclado). O hook passa para
+//     `readmode serial`: o leitor lê sozinho e manda uma linha por etiqueta,
+//     `<epc em hexa>[ campos opcionais]<fim de linha>`. Potência: `readpower`
+//     (0 a 15 dBm no modo autônomo). `readtag on|off` liga/desliga a leitura.
+//     Se estiver em modo transparente (Mercury API), `$off` volta ao autônomo.
+//
 // Entrega os EPCs lidos via callback onRead e reconecta sozinho se o aparelho
 // cair da USB (a permissão persiste no navegador / é dada pelo app PDV).
 //
@@ -108,7 +117,7 @@ export function frameBat(cmd, data = []) {
 }
 
 // Potência do leitor: faixa de cada modelo (dBm) e onde a preferência fica guardada
-export const POTENCIA_LEITOR = { bat: { min: 0, max: 30 }, chainway: { min: 1, max: 30 } };
+export const POTENCIA_LEITOR = { bat: { min: 0, max: 30 }, chainway: { min: 1, max: 30 }, acura: { min: 0, max: 15 } };
 const PREF_POTENCIA = 'rfid_leitor_potencia';
 const lerPreferencia = () => {
   try {
@@ -223,6 +232,28 @@ export function epcsDoFrameChainway(f) {
 }
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ─── Acura HexaPad (Web Serial, comandos em texto) ───────────────────────────
+export const ACURA_USB = { vendorId: 0x03eb, productId: 0x2000 };
+const ACURA_BAUD = 115200;
+function ehPortaAcura(port) {
+  try {
+    const i = port.getInfo?.() || {};
+    return i.usbVendorId === ACURA_USB.vendorId && i.usbProductId === ACURA_USB.productId;
+  } catch {
+    return false;
+  }
+}
+// Tira o cursor ">" e os espaços do começo da linha que o leitor manda
+export const limparLinhaAcura = (linha) => String(linha || '').replace(/^[>\s]+/, '').trim();
+// Linha de leitura do modo autônomo: <epc em hexa>[<separador>campos…]. O EPC vem
+// em palavras de 16 bits (múltiplo de 4 dígitos); respostas de comando ("15",
+// "on", "ok - …") não passam por aqui.
+export function epcDaLinhaAcura(linha) {
+  const m = /^([0-9a-fA-F]{16,124})(?:[^0-9a-zA-Z]|$)/.exec(limparLinhaAcura(linha));
+  if (!m || m[1].length % 4 !== 0) return null;
+  return m[1].toUpperCase();
+}
 
 // Extrai EPCs dos frames de resposta acumulados no buffer.
 // Frame: Len Adr reCmd Status [Ant Num (EPClen EPC... RSSI)*] CRC16
@@ -339,6 +370,12 @@ export default function useRfidReader(onRead) {
       hidEncerrarRef.current?.();
     } catch {
       /* sessão já encerrada */
+    }
+    // leitor que lê sozinho (Acura): manda parar de ler antes de soltar a porta
+    try {
+      await leitorRef.current?.aoDesligar?.();
+    } catch {
+      /* porta já caiu */
     }
     try {
       writerRef.current?.releaseLock();
@@ -556,6 +593,163 @@ export default function useRfidReader(onRead) {
       return null; // sem leitor HID ou seletor fechado
     }
   }, []);
+
+  // ─── Sessão do Acura HexaPad (Web Serial, texto) ───────────────────────────
+  const runAcuraSession = useCallback(
+    async (port) => {
+      await port.open({ baudRate: ACURA_BAUD });
+      portRef.current = port;
+      let respondeu = null; // null = sondando, true = leitor falando, false = mudo
+      let congelou = null; // aviso quando o leitor recusou a configuração
+
+      try {
+        try {
+          // a placa USB do leitor só conversa com a porta "aberta" (DTR)
+          await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+        } catch {
+          /* porta sem esses sinais: segue */
+        }
+        const writer = port.writable.getWriter();
+        writerRef.current = writer;
+        const enc = new TextEncoder();
+        const dec = new TextDecoder();
+        let espera = null; // { eco, resolve }: comando aguardando a resposta
+        let fila = Promise.resolve();
+        // Manda um comando e devolve a linha de resposta (null se o leitor não respondeu).
+        // O leitor ecoa o que recebe: a linha igual ao comando é o eco, não a resposta.
+        const comando = (texto, ms = 900) => {
+          const vez = fila.then(
+            () =>
+              new Promise((resolve) => {
+                const e = { eco: texto.toLowerCase(), resolve };
+                espera = e;
+                setTimeout(() => {
+                  if (espera === e) {
+                    espera = null;
+                    resolve(null);
+                  }
+                }, ms);
+                writer.write(enc.encode(`${texto}\r`)).catch(() => resolve(null));
+              }),
+          );
+          fila = vez.catch(() => {});
+          return vez;
+        };
+        const aoReceberLinha = (bruta) => {
+          const linha = limparLinhaAcura(bruta);
+          if (!linha) return;
+          const epc = epcDaLinhaAcura(linha);
+          if (epc) {
+            emitEpc(epc);
+            return;
+          }
+          if (espera && linha.toLowerCase() !== espera.eco) {
+            const e = espera;
+            espera = null;
+            e.resolve(linha);
+          }
+        };
+        const lerAcura = async () => {
+          const r = await comando('readpower');
+          const n = parseFloat(String(r || '').replace(',', '.'));
+          if (!Number.isFinite(n)) throw new Error('o leitor não informou a potência');
+          return Math.round(n);
+        };
+        const leitorAcura = {
+          modelo: 'acura',
+          ...POTENCIA_LEITOR.acura,
+          ler: lerAcura,
+          definir: async (dbm) => {
+            const r = await comando(`readpower ${dbm}`, 1500);
+            if (!r) throw new Error('o leitor não respondeu ao comando de potência');
+            if (/out of range/i.test(r)) throw new Error(`este leitor não aceita ${dbm} dBm (vai de 0 a ${POTENCIA_LEITOR.acura.max})`);
+            if (!/^ok/i.test(r)) throw new Error(`o leitor recusou a potência (${r})`);
+            return lerAcura();
+          },
+          aoDesligar: () => writer.write(enc.encode('readtag off\r')),
+        };
+
+        // Sonda e configura: pergunta o modo; mudo → tenta sair do modo transparente;
+        // qualquer modo que não seja "serial" é trocado (o modo teclado digitaria o
+        // EPC no campo que estiver com o cursor).
+        (async () => {
+          try {
+            await dormir(150);
+            const modos = /^(hid|hidserial|serial|transparent)$/i;
+            let modo = await comando('readmode', 1000);
+            if (!modo || !modos.test(modo)) modo = await comando('readmode', 1000);
+            if (!modo || !modos.test(modo)) {
+              await writer.write(enc.encode('$off\r'));
+              await dormir(1200);
+              modo = await comando('readmode', 1200);
+            }
+            if (!keepReadingRef.current || portRef.current !== port) return;
+            if (!modo || !modos.test(modo)) {
+              respondeu = false;
+              readerRef.current?.cancel().catch(() => {});
+              return;
+            }
+            respondeu = true;
+            if (!/^serial$/i.test(modo)) {
+              const r = await comando('readmode serial', 2000);
+              if (!r || !/^ok/i.test(r)) {
+                congelou = `O HexaPad não aceitou passar para o modo de leitura pela porta serial (resposta: ${r || 'nenhuma'}). Tire o cabo USB do leitor e recoloque.`;
+                readerRef.current?.cancel().catch(() => {});
+                return;
+              }
+            }
+            const lendo = await comando('readtag');
+            if (!lendo || !/^on$/i.test(lendo)) await comando('readtag on', 1500);
+            if (!keepReadingRef.current || portRef.current !== port) return;
+            setStatus('conectado');
+            setError('');
+            leitorRef.current = leitorAcura;
+            iniciarPotencia();
+          } catch {
+            /* porta caiu no meio da sonda — o loop de leitura encerra a sessão */
+          }
+        })();
+
+        let pendente = '';
+        while (keepReadingRef.current && port.readable) {
+          const reader = port.readable.getReader();
+          readerRef.current = reader;
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              pendente += dec.decode(value, { stream: true });
+              const linhas = pendente.split(/[\r\n]+/);
+              pendente = linhas.pop();
+              if (pendente.length > 600) pendente = '';
+              linhas.forEach(aoReceberLinha);
+            }
+            break; // stream fechado sem erro (cancel do disconnect)
+          } finally {
+            reader.releaseLock();
+          }
+        }
+      } finally {
+        try {
+          writerRef.current?.releaseLock();
+        } catch {
+          /* writer já liberado */
+        }
+        writerRef.current = null;
+        readerRef.current = null;
+        leitorRef.current = null;
+        setPotencia(null);
+        try {
+          await port.close();
+        } catch {
+          /* porta já fechada */
+        }
+        portRef.current = null;
+      }
+      return { respondeu, congelou };
+    },
+    [emitEpc, iniciarPotencia],
+  );
 
   const runSession = useCallback(
     async (port, baud = SERIAL_BAUD) => {
@@ -803,6 +997,35 @@ export default function useRfidReader(onRead) {
       return;
     }
 
+    // Acura HexaPad: porta própria (USB 03EB:2000), comandos em texto
+    if (ehPortaAcura(port)) {
+      setStatus('reconectando'); // só vira ATIVO quando o leitor responder
+      while (keepReadingRef.current) {
+        let fim = null;
+        try {
+          fim = await runAcuraSession(port);
+        } catch (err) {
+          if (keepReadingRef.current) setError(`Conexão perdida (${err.message}) — reconectando automaticamente…`);
+        }
+        if (!keepReadingRef.current) break;
+        setStatus('reconectando');
+        if (fim?.congelou) setError(fim.congelou);
+        else if (fim && fim.respondeu === false) {
+          setError('O HexaPad não respondeu aos comandos. Tire o cabo USB do leitor e recoloque; se continuar, feche outros programas que estejam usando o leitor — sigo tentando.');
+        }
+        await dormir(1500);
+        try {
+          const ports = await navigator.serial.getPorts();
+          const outra = ports.find(ehPortaAcura);
+          if (outra && !ports.includes(port)) port = outra;
+        } catch {
+          /* tenta de novo com a mesma referência */
+        }
+      }
+      setStatus('desconectado');
+      return;
+    }
+
     // velocidades a tentar: a que funcionou por último neste computador primeiro
     const bauds = [...new Set([baudPreferido(), ...SERIAL_BAUDS])];
     let iBaud = 0;
@@ -886,7 +1109,7 @@ export default function useRfidReader(onRead) {
       }
     }
     setStatus('desconectado');
-  }, [runSession, runHidSession, acharHid]);
+  }, [runSession, runAcuraSession, runHidSession, acharHid]);
 
   // Desconecta ao desmontar a página
   useEffect(() => () => disconnect(), [disconnect]);
