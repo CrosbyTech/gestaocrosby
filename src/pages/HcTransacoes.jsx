@@ -1100,8 +1100,8 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                             <a href={`${API_BASE_URL}/api/pdv-crosby/notas/${n.id}/xml`} className={`${btn} text-[#000638] ring-1 ring-gray-300 hover:bg-gray-50`}>
                               <DownloadSimple size={13} /> XML
                             </a>
-                            {/* primeira versão: só o owner, NF-e da empresa 99 (o servidor confere tudo de novo) */}
-                            {ehOwner && Number(d.empresa) === 99 && Number(n.modelo) === 55 && n.status === 'autorizada' && d.fonte === 'venda' && !['devolucao', 'troca', 'transferencia'].includes(d.origem) && (
+                            {/* primeira versão: NF-e da empresa 99; a API diz quem pode e confere tudo de novo */}
+                            {d.podeGerarDevolucao && Number(d.empresa) === 99 && Number(n.modelo) === 55 && n.status === 'autorizada' && d.fonte === 'venda' && !['devolucao', 'troca', 'transferencia'].includes(d.origem) && (
                               <button onClick={() => setGerandoDevolucao(true)} className={`${btn} bg-rose-700 text-white hover:bg-rose-800`} title="Emite a NF-e de devolução total desta venda e gera o credev do cliente">
                                 <ArrowUUpLeft size={13} weight="bold" /> Gerar devolução
                               </button>
