@@ -9,7 +9,8 @@
 //     (Yago, 11/11/2026: a API do TOTVS não finaliza transferência)
 //   • MESMO ESTOQUE (Yago, 25/11/2026): Brejinho (99) e Matriz (1) são o mesmo estoque em
 //     dois CNPJs. Entre os dois, em qualquer sentido, NÃO sai nota: fica só a transação
-//     e a saída das peças. A transferência avulsa pode sair da Matriz (só para o Brejinho).
+//     e a saída das peças.
+//   • A Matriz (1) também emite a nota para as outras lojas (Yago, 30/11/2026).
 // Backend: /api/transferencias/nota (services/transferenciaNota.js).
 import { useAbaAtiva, useAoAtivarAba } from '../components/AppTabs/TabContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +44,6 @@ import { imprimirDanfe, salvarDanfePdf, avisoDoPdf } from '../utils/danfeAcoes';
 const EMPRESA = 99;
 // Matriz: mesmo estoque do Brejinho em outro CNPJ — entre os dois a transferência é sem nota
 const MATRIZ = 1;
-const PESSOA_BREJINHO = 82254; // cadastro (pessoa) da empresa 99, destino quando a origem é a Matriz
 // Inclusão manual de peça (sem etiqueta): o operador informa a QUANTIDADE e
 // entram todas de uma vez, até 1000 por inclusão (Yago, 11/11/2026).
 const LIMITE_INCLUSAO_MANUAL = 1000;
@@ -90,7 +90,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
   const [carregando, setCarregando] = useState(false);
   const [filiais, setFiliais] = useState([]);
   const [destino, setDestino] = useState(''); // pessoa da loja de destino (avulsa)
-  // avulsa: de onde sai — 99 (Brejinho, para qualquer loja) ou 1 (Matriz, só para o Brejinho e sem nota)
+  // avulsa: de onde sai — 99 (Brejinho) ou 1 (Matriz), para qualquer loja (entre as duas, sem nota)
   const [origemSel, setOrigemSel] = useState(EMPRESA);
   const origemCode = solicitacao ? Number(solicitacao.empresa_origem) || EMPRESA : origemSel;
   const [sellers, setSellers] = useState([]);
@@ -125,7 +125,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
   }, []);
 
   // ─── carrega o contexto (solicitação ou destino escolhido) ────────────────
-  const pessoaDestino = solicitacao ? null : origemSel === MATRIZ ? String(PESSOA_BREJINHO) : destino;
+  const pessoaDestino = solicitacao ? null : destino;
   useEffect(() => {
     setPrep(null);
     setErro('');
@@ -156,7 +156,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       .catch(() => setSellers([]));
     fetch(`${API}/filiais`)
       .then((r) => r.json())
-      .then((j) => setFiliais((Array.isArray(j?.data) ? j.data : j?.data?.items || j?.data?.filiais || []).filter((f) => Number(f.code) !== EMPRESA)))
+      .then((j) => setFiliais(Array.isArray(j?.data) ? j.data : j?.data?.items || j?.data?.filiais || []))
       .catch(() => setFiliais([]));
   }, []);
 
@@ -506,7 +506,11 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
               <button
                 key={cod}
                 type="button"
-                onClick={() => setOrigemSel(cod)}
+                onClick={() => {
+                  if (cod === origemSel) return;
+                  setOrigemSel(cod);
+                  setDestino(''); // a lista de destinos muda com a origem
+                }}
                 disabled={!!resultado || posting}
                 className={`h-8 rounded-md px-3 text-xs font-bold ${origemSel === cod ? 'bg-[#000638] text-white' : 'text-[#000638] hover:bg-white'}`}
               >
@@ -514,23 +518,20 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
               </button>
             ))}
           </div>
-          {origemSel === MATRIZ ? (
-            <p className="rounded-lg bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900 ring-1 ring-sky-200">
-              Saindo da <b>Matriz</b> a mercadoria vai para o <b>Brejinho (99)</b>: é o mesmo estoque, então fica só a transação e a movimentação das peças, <b>sem nota fiscal</b>.
-            </p>
-          ) : (
-            <>
-              <label className={labelCls}>Loja de destino (transferência avulsa da {EMPRESA})</label>
-              <select value={destino} onChange={(e) => setDestino(e.target.value)} className={`${inputCls} max-w-xl`}>
+          <label className={labelCls}>Loja de destino (transferência avulsa da {origemSel})</label>
+          <select value={destino} onChange={(e) => setDestino(e.target.value)} disabled={!!resultado || posting} className={`${inputCls} max-w-xl`}>
             <option value="">Selecione a loja…</option>
-            {filiais.map((f) => (
-              <option key={f.code} value={f.personCode}>
-                {f.code} — {f.nome} ({f.grupo || '—'}) · cliente {f.personCode}
-              </option>
-            ))}
+            {filiais
+              .filter((f) => Number(f.code) !== origemSel)
+              .map((f) => (
+                <option key={f.code} value={f.personCode}>
+                  {f.code} — {f.nome} ({f.grupo || '—'}) · cliente {f.personCode}
+                </option>
+              ))}
           </select>
-            </>
-          )}
+          <p className="mt-1 text-[11px] text-gray-500">
+            Entre a <b>Matriz (1)</b> e o <b>Brejinho (99)</b> é o mesmo estoque: fica só a movimentação, <b>sem nota fiscal</b>. Para as outras lojas, sai a NF-e da empresa {origemSel}.
+          </p>
         </div>
       )}
       {erro && <p className="mb-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 ring-1 ring-rose-200">{erro}</p>}

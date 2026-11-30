@@ -43,8 +43,8 @@ import TransferenciaRFID from './TransferenciaRFID';
 import TransferenciaNota99 from './TransferenciaNota99';
 import { imprimirDanfe, salvarDanfePdf, avisoDoPdf } from '../utils/danfeAcoes';
 
-// transferência saindo desta empresa tem a nota emitida pelo HeadCoach
-const EMPRESA_NOTA_HEADCOACH = 99;
+// transferência saindo do Brejinho (99) ou da Matriz (1) tem a nota emitida pelo HeadCoach
+const EMPRESAS_NOTA_HEADCOACH = [99, 1];
 
 const fmtBRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtDataHora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Recife' }) : '—');
@@ -393,8 +393,8 @@ const TransferenciasMercadoria = () => {
   // transferência com nota pelo HeadCoach em que a NF-e ainda não saiu (não há transação no TOTVS)
   // (movimentação entre estoques — Brejinho ↔ Matriz — não tem nota: nf_status 'sem_nota')
   const podeTentarDeNovo = (t) => soHeadcoach(t) && t.nf_status !== 'cancelada' && t.nf_status !== 'autorizada' && t.nf_status !== 'sem_nota';
-  // Brejinho (99) ↔ Matriz (1): mesmo estoque — a solicitação entre os dois usa a tela do HeadCoach (sem nota)
-  const usaTelaHeadcoach = (sol) => Number(sol?.empresa_origem) === EMPRESA_NOTA_HEADCOACH || (Number(sol?.empresa_origem) === 1 && Number(sol?.empresa_destino) === EMPRESA_NOTA_HEADCOACH);
+  // Saindo da 99 ou da 1 usa a tela do HeadCoach (entre as duas é o mesmo estoque: sem nota)
+  const usaTelaHeadcoach = (sol) => EMPRESAS_NOTA_HEADCOACH.includes(Number(sol?.empresa_origem));
 
   const irParaRfid = (t) => {
     setAvulsa99(false);
@@ -490,9 +490,9 @@ const TransferenciasMercadoria = () => {
                   setAba('rfid');
                 }}
                 className="h-9 px-3 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 inline-flex items-center gap-1.5"
-                title={`Transferência avulsa saindo da empresa ${EMPRESA_NOTA_HEADCOACH}: a nota sai pelo HeadCoach`}
+                title={`Transferência avulsa saindo da empresa ${EMPRESAS_NOTA_HEADCOACH.join(' ou ')}: a nota sai pelo HeadCoach`}
               >
-                <Receipt size={14} weight="bold" /> Avulsa da {EMPRESA_NOTA_HEADCOACH} (nota pelo HeadCoach)
+                <Receipt size={14} weight="bold" /> Avulsa da {EMPRESAS_NOTA_HEADCOACH.join(' ou ')} (nota pelo HeadCoach)
               </button>
               <button
                 onClick={() => {
