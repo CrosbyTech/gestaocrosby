@@ -46,6 +46,7 @@ import {
   ChartBar,
   Target,
   IdentificationCard,
+  AddressBook,
   CurrencyDollar,
   SquaresFour,
   SpotifyLogo,
@@ -1184,6 +1185,13 @@ const headcoach = [
     name: 'Transações',
     href: '/headcoach/transacoes',
     icon: ListMagnifyingGlass,
+    color: 'text-indigo-600',
+  },
+  {
+    // consulta do cadastro de clientes: código, nome, fantasia, CPF/CNPJ + ficha completa (Yago, 27/11/2026)
+    name: 'Clientes',
+    href: '/headcoach/clientes',
+    icon: AddressBook,
     color: 'text-indigo-600',
   },
   {

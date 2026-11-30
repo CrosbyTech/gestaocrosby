@@ -19,6 +19,7 @@ const PAGE_COMPONENTS = {
   '/headcoach/caixa/contagem': HcCaixaContagem,
   '/headcoach/caixa/fechamento': HcCaixaFechamento,
   '/headcoach/transacoes': lazy(() => import('../../pages/HcTransacoes')),
+  '/headcoach/clientes': lazy(() => import('../../pages/HcClientes')),
   '/headcoach/contas-receber': lazy(() => import('../../pages/HcContasReceber')),
   '/headcoach/contas-pagar': lazy(() => import('../../pages/HcContasPagar')),
   '/headcoach/liberacao-pagamento': lazy(() => import('../../pages/HcLiberacaoPagamento')),
