@@ -42,6 +42,7 @@ import {
   Signature,
   Eye,
   PaperPlaneTilt,
+  ArrowUUpLeft,
 } from '@phosphor-icons/react';
 import PageTitle from '../components/ui/PageTitle';
 import { API_BASE_URL } from '../config/constants';
@@ -308,6 +309,155 @@ function TrocarVendedorModal({ d, onFechar, onFeito }) {
   );
 }
 
+// ─── Gerar devolução total da venda (Financeiro/Yago, 30/11/2026) ────────────
+// Mostra a prévia montada pelo servidor (que também diz por que não pode) e só
+// emite depois da confirmação. As regras ficam em services/devolucaoTransacao.js.
+function GerarDevolucaoModal({ d, onFechar, onFeito }) {
+  const rota = `/api/hc/transacoes/${encodeURIComponent(d.id)}/devolucao`;
+  const [p, setP] = useState(null); // prévia
+  const [erro, setErro] = useState('');
+  const [conferido, setConferido] = useState(false);
+  const [emitindo, setEmitindo] = useState(false);
+  const [fim, setFim] = useState(null); // { ok, texto } — depois disso não dá para emitir de novo daqui
+
+  useEffect(() => {
+    let vivo = true;
+    apiJson(rota, { timeoutMs: 120000 })
+      .then((j) => vivo && setP(j.data))
+      .catch((e) => vivo && setErro(e.message));
+    return () => {
+      vivo = false;
+    };
+  }, [rota]);
+
+  const pode = p?.podeGerar && conferido && !emitindo && !fim;
+  const gerar = async () => {
+    if (!pode) return;
+    setEmitindo(true);
+    setErro('');
+    try {
+      const j = await apiJson(rota, { method: 'POST', body: { valor: p.credev, chave: p.nota.chave, operacao: p.operacao.code }, timeoutMs: 240000 });
+      const r = j.data;
+      setFim(
+        r.autorizada
+          ? { ok: true, texto: `NF-e de devolução ${r.nota?.numero}/${r.nota?.serie} autorizada na transação nº ${r.venda?.id}. Confira o credev de ${fmtBRL(r.credev?.gerado)} no saldo do cliente.` }
+          : { ok: false, texto: `A transação nº ${r.venda?.id || '—'} foi gravada, mas a nota não foi autorizada e o credev não foi gerado: ${r.erroEmissao || j.message}. Não gere outra devolução: abra essa transação para ver o que fazer.` },
+      );
+      onFeito?.();
+    } catch (e) {
+      // 4xx = recusado antes de gravar. Sem resposta ou 5xx: não dá para saber se emitiu
+      if (e.status >= 400 && e.status < 500) {
+        setErro(e.message);
+        setConferido(false);
+      } else {
+        setFim({ ok: false, texto: `Não deu para confirmar o resultado (${e.message}). A nota pode ter sido emitida: procure a devolução deste cliente na lista de transações antes de tentar de novo.` });
+        onFeito?.();
+      }
+    } finally {
+      setEmitindo(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#000638]/60 p-3" onMouseDown={(e) => e.target === e.currentTarget && !emitindo && onFechar()}>
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10.5px] font-bold uppercase tracking-wide text-gray-400">Transação nº {d.numero}</p>
+            <h4 className="text-base font-bold text-[#000638]">Gerar devolução total</h4>
+          </div>
+          <button onClick={onFechar} disabled={emitindo} title="Fechar" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-gray-500 ring-1 ring-gray-200 hover:bg-gray-100 disabled:opacity-50">
+            <X size={15} weight="bold" />
+          </button>
+        </div>
+        <div className="max-h-[65vh] space-y-3 overflow-y-auto p-4 text-xs">
+          {!p && !erro && (
+            <p className="py-6 text-center text-gray-400">
+              <Spinner size={16} className="mx-auto mb-1 animate-spin" />
+              Conferindo a nota, os pagamentos e as devoluções…
+            </p>
+          )}
+          {p && (
+            <>
+              <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 ring-1 ring-gray-200">
+                <dt className="text-gray-500">Cliente</dt>
+                <dd className="font-semibold text-gray-800">
+                  {p.cliente.code} — {p.cliente.nome}
+                </dd>
+                <dt className="text-gray-500">Nota de venda</dt>
+                <dd className="font-semibold text-gray-800">{p.nota ? `NF-e ${p.nota.numero}/${p.nota.serie}` : '—'}</dd>
+                <dt className="text-gray-500">Operação</dt>
+                <dd className="font-semibold text-gray-800">{p.operacao ? `${p.operacao.code} — ${p.operacao.nome}` : '—'}</dd>
+              </dl>
+              {p.podeGerar ? (
+                <>
+                  <ul className="max-h-40 overflow-y-auto rounded-lg ring-1 ring-gray-200">
+                    {p.itens.map((i, k) => (
+                      <li key={k} className="flex gap-2 border-b border-gray-100 px-3 py-1.5 last:border-b-0">
+                        <b className="w-9 shrink-0 text-right">{fmtNum(i.quantidade)}×</b>
+                        <span className="min-w-0 flex-1 truncate">
+                          {i.productCode} {i.nome}
+                        </span>
+                        <span className="shrink-0">{fmtBRL(i.total)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    {[
+                      ['Peças', fmtNum(p.qtd)],
+                      ['Valor da NF-e', fmtBRL(p.credev)],
+                      ['Credev do cliente', fmtBRL(p.credev)],
+                    ].map(([rotulo, valor]) => (
+                      <div key={rotulo} className="rounded-lg bg-slate-50 px-2 py-2 ring-1 ring-gray-200">
+                        <p className="text-[10.5px] text-gray-500">{rotulo}</p>
+                        <p className="text-sm font-bold text-[#000638]">{valor}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-900 ring-1 ring-amber-200">
+                    <Warning size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      A NF-e é emitida de verdade na SEFAZ, e o credev é gerado quando ela é autorizada. <b>O estoque não muda</b> e nenhuma etiqueta RFID é marcada como devolvida.
+                    </span>
+                  </p>
+                  {!fim && (
+                    <label className="flex cursor-pointer items-start gap-2 font-semibold text-gray-800">
+                      <input type="checkbox" checked={conferido} disabled={emitindo} onChange={(e) => setConferido(e.target.checked)} className="mt-0.5" />
+                      Conferi o cliente, as peças, a operação e o valor, e todas as peças foram devolvidas.
+                    </label>
+                  )}
+                </>
+              ) : (
+                <div className="rounded-lg bg-rose-50 px-3 py-2 text-rose-800 ring-1 ring-rose-200">
+                  <p className="font-bold">Esta venda não pode ser devolvida por aqui:</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    {p.bloqueios.map((b) => (
+                      <li key={b}>{b}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+          {erro && <p className="rounded-lg bg-rose-50 px-3 py-2 text-rose-700 ring-1 ring-rose-200">{erro}</p>}
+          {fim && <p className={`rounded-lg px-3 py-2 font-semibold ring-1 ${fim.ok ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-rose-50 text-rose-800 ring-rose-200'}`}>{fim.texto}</p>}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-gray-200 bg-slate-50 px-4 py-3">
+          <button onClick={onFechar} disabled={emitindo} className="h-9 rounded-lg px-3 text-xs font-bold text-gray-600 ring-1 ring-gray-300 hover:bg-white disabled:opacity-50">
+            {fim || (p && !p.podeGerar) ? 'Fechar' : 'Cancelar'}
+          </button>
+          {p?.podeGerar && !fim && (
+            <button onClick={gerar} disabled={!pode} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-700 px-4 text-xs font-bold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-40">
+              {emitindo ? <Spinner size={14} className="animate-spin" /> : <ArrowUUpLeft size={14} weight="bold" />}
+              {emitindo ? 'Emitindo a NF-e…' : 'Emitir NF-e e gerar credev'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Duplicata da venda com boleto (Yago, 24/11/2026) ────────────────────────
 // A "confirmação de compra a prazo" que o cliente assina e que segue pelo WhatsApp
 // no faturamento. Aqui: situação (assinou ou não), ver/baixar o documento, conferir
@@ -556,6 +706,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
   const { user } = useAuth();
   const ehOwner = user?.role === 'owner';
   const [trocandoVendedor, setTrocandoVendedor] = useState(false);
+  const [gerandoDevolucao, setGerandoDevolucao] = useState(false);
   const [versao, setVersao] = useState(0);
   // NF-e de devolução rejeitada: emitir de novo daqui (Sr. Macaxeira, 19/11/2026)
   const [reemitindo, setReemitindo] = useState(false);
@@ -597,10 +748,10 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
     onAlterada?.();
   };
   useEffect(() => {
-    const esc = (e) => e.key === 'Escape' && !trocandoVendedor && onFechar();
+    const esc = (e) => e.key === 'Escape' && !trocandoVendedor && !gerandoDevolucao && onFechar();
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
-  }, [onFechar, trocandoVendedor]);
+  }, [onFechar, trocandoVendedor, gerandoDevolucao]);
 
   const S = d ? SIT[d.situacao] : null;
   const totalPecas = (d?.itens || []).reduce((t, i) => t + Number(i.quantidade || 0), 0);
@@ -949,6 +1100,12 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                             <a href={`${API_BASE_URL}/api/pdv-crosby/notas/${n.id}/xml`} className={`${btn} text-[#000638] ring-1 ring-gray-300 hover:bg-gray-50`}>
                               <DownloadSimple size={13} /> XML
                             </a>
+                            {/* primeira versão: só o owner, NF-e da empresa 99 (o servidor confere tudo de novo) */}
+                            {ehOwner && Number(d.empresa) === 99 && Number(n.modelo) === 55 && n.status === 'autorizada' && d.fonte === 'venda' && !['devolucao', 'troca', 'transferencia'].includes(d.origem) && (
+                              <button onClick={() => setGerandoDevolucao(true)} className={`${btn} bg-rose-700 text-white hover:bg-rose-800`} title="Emite a NF-e de devolução total desta venda e gera o credev do cliente">
+                                <ArrowUUpLeft size={13} weight="bold" /> Gerar devolução
+                              </button>
+                            )}
                             {/* venda do PDV com a nota autorizada: cupom de troca (gera se ainda não houver) */}
                             {d.origem === 'pdv' && n.status === 'autorizada' && (
                               <button
@@ -1021,6 +1178,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
           </div>
         )}
       </div>
+      {gerandoDevolucao && d && <GerarDevolucaoModal d={d} onFechar={() => setGerandoDevolucao(false)} onFeito={onAlterada} />}
       {trocandoVendedor && d && <TrocarVendedorModal d={d} onFechar={() => setTrocandoVendedor(false)} onFeito={vendedorTrocado} />}
     </div>
   );
