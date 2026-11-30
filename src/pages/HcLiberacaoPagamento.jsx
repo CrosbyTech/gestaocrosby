@@ -22,6 +22,7 @@ import { useAuth } from '../components/AuthContext';
 import { apiJson } from '../utils/apiAuth';
 import { useAoAtivarAba } from '../components/AppTabs/TabContext';
 import StoneEntreContasModal from '../components/StoneEntreContasModal';
+import StoneParaMentoreModal from '../components/StoneParaMentoreModal';
 import HcSaidasSemBaixa from '../components/HcSaidasSemBaixa';
 import HcDuplicataDetalhes from '../components/HcDuplicataDetalhes';
 
@@ -78,7 +79,7 @@ const fmtQuando = (iso) => {
  * pela última vez (o bot consulta de hora em hora, de segunda a sexta, 9h–20h).
  * Clicar em STONE ou PAGARME abre as contas.
  */
-function CardSaldos({ saldos, carregando, erro, onAtualizar, onEntreContas }) {
+function CardSaldos({ saldos, carregando, erro, onAtualizar, onEntreContas, onParaMentore }) {
   const [aberto, setAberto] = useState(null); // 'STONE' | 'PAGARME'
   const s = saldos || {};
   const bancos = s.bancos || [];
@@ -132,6 +133,9 @@ function CardSaldos({ saldos, carregando, erro, onAtualizar, onEntreContas }) {
         </div>
         <button type="button" onClick={onEntreContas} title="Transferir entre as contas da Stone: o bot inclui e o Fábio aprova" className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#000638] px-2.5 text-[11px] font-bold text-white hover:bg-indigo-900">
           <ArrowsLeftRight size={12} weight="bold" /> Entre contas
+        </button>
+        <button type="button" onClick={onParaMentore} title="Mandar de uma conta Stone para as contas Mêntore do grupo: o bot inclui e o Fábio aprova (entre contas, sem duplicata)" className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#000638] px-2.5 text-[11px] font-bold text-white hover:bg-indigo-900">
+          <Bank size={12} weight="bold" /> Transferir para Mêntore
         </button>
         <button type="button" onClick={onAtualizar} disabled={carregando} title="Ler de novo o saldo guardado (o bot consulta o banco de hora em hora)" className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-gray-600 ring-1 ring-gray-200 hover:bg-gray-50 disabled:opacity-40">
           {carregando ? <Spinner size={12} className="animate-spin" /> : <ArrowsClockwise size={12} weight="bold" />} Recarregar
@@ -696,7 +700,7 @@ export default function HcLiberacaoPagamento() {
       {aviso && <p className={`mb-3 rounded-xl px-3 py-2 text-sm ring-1 ${aviso.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-rose-50 text-rose-700 ring-rose-200'}`}>{aviso.msg}</p>}
       {erro && <p className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700 ring-1 ring-rose-200">{erro}</p>}
 
-      <CardSaldos saldos={saldos} carregando={saldosBusy} erro={saldosErro} onAtualizar={carregarSaldos} onEntreContas={() => setModal({ tipo: 'entreContas' })} />
+      <CardSaldos saldos={saldos} carregando={saldosBusy} erro={saldosErro} onAtualizar={carregarSaldos} onEntreContas={() => setModal({ tipo: 'entreContas' })} onParaMentore={() => setModal({ tipo: 'paraMentore' })} />
 
       {/* Cards de resumo: clicar troca a etapa */}
       <div className="mb-4 flex flex-wrap gap-3">
@@ -1082,6 +1086,16 @@ export default function HcLiberacaoPagamento() {
 
       {/* SAÍDAS DO BANCO SEM BAIXA (só em Incluídos): casar com a duplicata ou gerar a duplicata */}
       {etapa === 'incluido' && <HcSaidasSemBaixa avisar={avisar} onMudou={() => carregar(f)} />}
+
+      {/* TRANSFERIR PARA MÊNTORE: uma conta Stone → contas Mêntore do grupo (mesma fila do bot) */}
+      {modal?.tipo === 'paraMentore' && (
+        <StoneParaMentoreModal
+          onFechar={() => {
+            setModal(null);
+            carregarSaldos();
+          }}
+        />
+      )}
 
       {/* ENTRE CONTAS: transferência entre as contas da Stone (fila do bot) */}
       {modal?.tipo === 'entreContas' && (
