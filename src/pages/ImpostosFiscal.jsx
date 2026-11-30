@@ -154,13 +154,14 @@ export default function ImpostosFiscal() {
           for (const r of await enviarSped(file)) {
             const periodo = `${MESES[r.mes - 1] || r.mes}/${r.ano}`;
             const empresa = r.cd_empresa ? `${r.cd_empresa} ${r.nm_empresa || ''}`.trim() : r.nome || r.cnpj;
-            const linha = { arquivo: file.name, ok: r.ok, texto: `${empresa} · ${periodo} · ${r.ok ? fmtMoeda(r.valor) : r.erro}` };
+            const linha = { arquivo: file.name, ok: r.ok, jaImportado: r.jaImportado || r.mantido, texto: `${empresa} · ${periodo} · ${r.ok ? fmtMoeda(r.valor) : r.erro}` };
             if (r.ok) {
               const chave = `${r.cd_empresa}-${r.ano}-${r.mes}`;
               if (jaImportado.has(chave)) {
                 linha.repetido = true;
                 linha.texto += ` — substituiu o valor de ${jaImportado.get(chave)} (mesma empresa e mês)`;
               }
+              else if (r.atualizado) linha.texto += ' — atualizado com outra versão do SPED';
               jaImportado.set(chave, file.name);
             }
             linhas.push(linha);
@@ -268,14 +269,15 @@ export default function ImpostosFiscal() {
           <div className="flex items-center justify-between gap-2 mb-2">
             <span className="font-bold text-[#000638]">
               SPED: {resultadoSped.arquivos} arquivo(s) · {resultadoSped.linhas.filter((l) => l.ok).length} período(s) importado(s)
-              {resultadoSped.linhas.some((l) => !l.ok) && ` · ${resultadoSped.linhas.filter((l) => !l.ok).length} com erro`}
+              {resultadoSped.linhas.some((l) => l.jaImportado) && ` · ${resultadoSped.linhas.filter((l) => l.jaImportado).length} sem alteração`}
+              {resultadoSped.linhas.some((l) => !l.ok && !l.jaImportado) && ` · ${resultadoSped.linhas.filter((l) => !l.ok && !l.jaImportado).length} com erro`}
             </span>
             <button type="button" className={btnSec} onClick={() => setResultadoSped(null)}>Fechar</button>
           </div>
           <ul className="max-h-60 overflow-y-auto space-y-1">
             {resultadoSped.linhas.map((l, i) => (
-              <li key={i} className={`flex items-start gap-2 ${!l.ok ? 'text-rose-700' : l.repetido ? 'text-amber-700' : 'text-emerald-700'}`}>
-                {l.ok && !l.repetido ? <CheckCircle size={14} className="mt-0.5 shrink-0" /> : <Warning size={14} className="mt-0.5 shrink-0" />}
+              <li key={i} className={`flex items-start gap-2 ${l.jaImportado ? 'text-blue-700' : !l.ok ? 'text-rose-700' : l.repetido ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {l.jaImportado ? <Info size={14} className="mt-0.5 shrink-0" /> : l.ok && !l.repetido ? <CheckCircle size={14} className="mt-0.5 shrink-0" /> : <Warning size={14} className="mt-0.5 shrink-0" />}
                 <span className="break-all"><b>{l.arquivo}</b>: {l.texto}</span>
               </li>
             ))}
