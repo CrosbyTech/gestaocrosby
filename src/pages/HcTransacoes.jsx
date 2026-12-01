@@ -736,8 +736,12 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
       const nota = j.data?.nota;
       setAviso(
         r.ok && nota?.status === 'autorizada'
-          ? `NF-e ${nota.numero}/${nota.serie} autorizada. ${d.semCredev ? 'Devolução sem credev: nenhum crédito foi gerado.' : 'O Credev do cliente foi gerado.'}`
-          : `A nota não saiu: ${j.message || nota?.xmotivo || 'erro na emissão'}`,
+          ? d.origem === 'devolucao'
+            ? `NF-e ${nota.numero}/${nota.serie} autorizada. ${d.semCredev ? 'Devolução sem credev: nenhum crédito foi gerado.' : 'O Credev do cliente foi gerado.'}`
+            : `${Number(nota.modelo) === 65 ? 'NFC-e' : 'NF-e'} ${nota.numero}/${nota.serie} autorizada: a venda saiu de "em andamento" e já conta no caixa e no ranking.`
+          : r.ok && j.data?.jaAutorizada
+            ? 'A nota desta transação já estava autorizada.'
+            : `A nota não saiu: ${j.message || nota?.xmotivo || 'erro na emissão'}`,
       );
       setVersao((n) => n + 1);
       onAlterada?.();
@@ -1075,12 +1079,20 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                             {n.cstat} {n.xmotivo}
                           </p>
                         )}
-                        {n.status === 'rejeitada' && d.origem === 'devolucao' && d.situacao === 'andamento' && String(d.id).startsWith('V') && (
+                        {/* a nota que nem chegou à SEFAZ (peça sem NCM, cadastro que não respondeu…) guarda o motivo em "erro" */}
+                        {n.status !== 'autorizada' && !n.xmotivo && n.erro && (
+                          <p className="mt-0.5 text-[11px] text-rose-600" data-motivo-nota>
+                            {n.erro}
+                          </p>
+                        )}
+                        {/* venda do PDV, troca ou devolução parada sem nota: tentar de novo daqui (01/12/2026, venda 1280 da loja 98) */}
+                        {(n.status === 'rejeitada' || n.status === 'erro') && ['pdv', 'troca', 'devolucao'].includes(d.origem) && d.situacao === 'andamento' && String(d.id).startsWith('V') && (
                           <button
                             onClick={reemitir}
                             disabled={reemitindo}
                             className={`${btn} mt-1.5 bg-[#000638] text-white hover:bg-[#000638]/90 disabled:opacity-60`}
-                            title="Emite de novo a NF-e de devolução desta transação"
+                            title="Emite de novo a nota fiscal desta transação, com o mesmo número"
+                            data-emitir-de-novo
                           >
                             {reemitindo ? <Spinner size={13} className="animate-spin" /> : <ArrowsClockwise size={13} weight="bold" />} Tentar emitir de novo
                           </button>
