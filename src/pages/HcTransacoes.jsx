@@ -319,6 +319,7 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
   const [erro, setErro] = useState('');
   const [conferido, setConferido] = useState(false);
   const [emitindo, setEmitindo] = useState(false);
+  const enviando = React.useRef(false); // vale na hora: o estado só muda depois, e o clique duplo enviava 2 vezes
   const [fim, setFim] = useState(null); // { ok, texto } — depois disso não dá para emitir de novo daqui
 
   useEffect(() => {
@@ -333,16 +334,17 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
 
   const pode = p?.podeGerar && conferido && !emitindo && !fim;
   const gerar = async () => {
-    if (!pode) return;
+    if (!pode || enviando.current) return;
+    enviando.current = true;
     setEmitindo(true);
     setErro('');
     try {
-      const j = await apiJson(rota, { method: 'POST', body: { valor: p.credev, chave: p.nota.chave, operacao: p.operacao.code }, timeoutMs: 240000 });
+      const j = await apiJson(rota, { method: 'POST', body: { valor: p.valorNota, credev: p.credev, emAberto: p.emAberto, chave: p.nota.chave, operacao: p.operacao.code }, timeoutMs: 240000 });
       const r = j.data;
       setFim(
         r.autorizada
-          ? { ok: true, texto: `NF-e de devolução ${r.nota?.numero}/${r.nota?.serie} autorizada na transação nº ${r.venda?.id}. Confira o credev de ${fmtBRL(r.credev?.gerado)} no saldo do cliente.` }
-          : { ok: false, texto: `A transação nº ${r.venda?.id || '—'} foi gravada, mas a nota não foi autorizada e o credev não foi gerado: ${r.erroEmissao || j.message}. Não gere outra devolução: abra essa transação para ver o que fazer.` },
+          ? { ok: true, texto: `NF-e de devolução ${r.nota?.numero}/${r.nota?.serie} autorizada na transação nº ${r.venda?.id}. ${p.semCredev ? `Nenhum credev foi gerado. Os boletos (${fmtBRL(p.emAberto)}) CONTINUAM EM ABERTO: avise o Financeiro para tratar a cobrança.` : `Confira o credev de ${fmtBRL(r.credev?.gerado)} no saldo do cliente.`}` }
+          : { ok: false, texto: `A transação nº ${r.venda?.id || '—'} foi gravada, mas a nota não foi autorizada e nenhum credev foi gerado: ${r.erroEmissao || j.message}. Não gere outra devolução: abra essa transação para ver o que fazer.` },
       );
       onFeito?.();
     } catch (e) {
@@ -355,6 +357,7 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
         onFeito?.();
       }
     } finally {
+      enviando.current = false;
       setEmitindo(false);
     }
   };
@@ -408,8 +411,8 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
                   <div className="grid grid-cols-3 gap-2 text-center">
                     {[
                       ['Peças', fmtNum(p.qtd)],
-                      ['Valor da NF-e', fmtBRL(p.credev)],
-                      ['Credev do cliente', fmtBRL(p.credev)],
+                      ['Valor da NF-e', fmtBRL(p.valorNota)],
+                      ['Credev do cliente', p.semCredev ? 'Sem credev' : fmtBRL(p.credev)],
                     ].map(([rotulo, valor]) => (
                       <div key={rotulo} className="rounded-lg bg-slate-50 px-2 py-2 ring-1 ring-gray-200">
                         <p className="text-[10.5px] text-gray-500">{rotulo}</p>
@@ -417,16 +420,26 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
                       </div>
                     ))}
                   </div>
+                  {p.semCredev && (
+                    <p className="flex items-start gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[11px] leading-snug text-rose-900 ring-1 ring-rose-200">
+                      <Warning size={14} weight="bold" className="mt-0.5 shrink-0" />
+                      <span>
+                        <b>Só a nota, sem credev.</b> O cliente não pagou nada desta venda, e os boletos ({fmtBRL(p.emAberto)}) <b>continuam em aberto</b>: podem ser cobrados e pagos mesmo depois da devolução. O Financeiro precisa tratar a
+                        cobrança, inclusive no banco.
+                      </span>
+                    </p>
+                  )}
                   <p className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-900 ring-1 ring-amber-200">
                     <Warning size={14} className="mt-0.5 shrink-0" />
                     <span>
-                      A NF-e é emitida de verdade na SEFAZ, e o credev é gerado quando ela é autorizada. <b>O estoque não muda</b> e nenhuma etiqueta RFID é marcada como devolvida.
+                      A NF-e é emitida de verdade na SEFAZ{p.semCredev ? '' : ', e o credev é gerado quando ela é autorizada'}. <b>O estoque não muda</b> e nenhuma etiqueta RFID é marcada como devolvida.
                     </span>
                   </p>
                   {!fim && (
                     <label className="flex cursor-pointer items-start gap-2 font-semibold text-gray-800">
                       <input type="checkbox" checked={conferido} disabled={emitindo} onChange={(e) => setConferido(e.target.checked)} className="mt-0.5" />
                       Conferi o cliente, as peças, a operação e o valor, e todas as peças foram devolvidas.
+                      {p.semCredev && ' Sei que os boletos continuam em aberto e que o Financeiro precisa tratar a cobrança.'}
                     </label>
                   )}
                 </>
@@ -452,7 +465,7 @@ function GerarDevolucaoModal({ d, onFechar, onFeito }) {
           {p?.podeGerar && !fim && (
             <button onClick={gerar} disabled={!pode} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-700 px-4 text-xs font-bold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-40">
               {emitindo ? <Spinner size={14} className="animate-spin" /> : <ArrowUUpLeft size={14} weight="bold" />}
-              {emitindo ? 'Emitindo a NF-e…' : 'Emitir NF-e e gerar credev'}
+              {emitindo ? 'Emitindo a NF-e…' : p.semCredev ? 'Emitir NF-e sem credev' : 'Emitir NF-e e gerar credev'}
             </button>
           )}
         </div>
@@ -723,7 +736,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
       const nota = j.data?.nota;
       setAviso(
         r.ok && nota?.status === 'autorizada'
-          ? `NF-e ${nota.numero}/${nota.serie} autorizada. O Credev do cliente foi gerado.`
+          ? `NF-e ${nota.numero}/${nota.serie} autorizada. ${d.semCredev ? 'Devolução sem credev: nenhum crédito foi gerado.' : 'O Credev do cliente foi gerado.'}`
           : `A nota não saiu: ${j.message || nota?.xmotivo || 'erro na emissão'}`,
       );
       setVersao((n) => n + 1);
@@ -1021,6 +1034,11 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
 
               {/* Nota fiscal */}
               <Secao titulo="Nota fiscal" icone={FileText}>
+                {d.semCredev && (
+                  <p className="mb-2 rounded-lg bg-rose-50 px-2 py-1.5 text-xs text-rose-900 ring-1 ring-rose-200">
+                    <b>Devolução sem credev.</b> A venda tinha boletos em aberto na emissão. Confira a cobrança com o Financeiro.
+                  </p>
+                )}
                 {d.fonte === 'devolucao' ? (
                   d.devolucao?.nfCliente ? (
                     <div className="text-xs">
@@ -1106,7 +1124,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                             </a>
                             {/* primeira versão: NF-e da empresa 99; a API diz quem pode e confere tudo de novo */}
                             {d.podeGerarDevolucao && Number(d.empresa) === 99 && Number(n.modelo) === 55 && n.status === 'autorizada' && d.fonte === 'venda' && !['devolucao', 'troca', 'transferencia'].includes(d.origem) && (
-                              <button onClick={() => setGerandoDevolucao(true)} className={`${btn} bg-rose-700 text-white hover:bg-rose-800`} title="Emite a NF-e de devolução total desta venda e gera o credev do cliente">
+                              <button onClick={() => setGerandoDevolucao(true)} className={`${btn} bg-rose-700 text-white hover:bg-rose-800`} title="Confere e emite a NF-e de devolução total desta venda">
                                 <ArrowUUpLeft size={13} weight="bold" /> Gerar devolução
                               </button>
                             )}
