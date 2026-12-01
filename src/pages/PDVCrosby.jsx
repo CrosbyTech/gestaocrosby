@@ -106,7 +106,9 @@ const PDV_VAREJO_CONFIG = {
 // O Midway (95) vende pela tabela VAREJO SHOPPING do TOTVS (tipo de preço 16):
 // o varejo + 10%, sempre em valor inteiro, arredondado para cima (134 → 148,
 // 209 → 230). Produto sem preço nessa tabela usa a mesma conta sobre o varejo.
-const TABELA_SHOPPING = { priceCode: 16, nome: 'VAREJO SHOPPING', empresas: [95], acrescimoPct: 10 };
+// Shopping Recife (98) entrou em 01/12/2026: nas notas da loja toda peça a preço cheio bate com a
+// tabela 16 (nenhuma com a 1) e as promoções dela só existem na tabela 16.
+const TABELA_SHOPPING = { priceCode: 16, nome: 'VAREJO SHOPPING', empresas: [95, 98], acrescimoPct: 10 };
 const usaTabelaShopping = (branch) => TABELA_SHOPPING.empresas.includes(Number(branch));
 const priceCodesDa = (branch) =>
   usaTabelaShopping(branch) ? `${TABELA_SHOPPING.priceCode},${PDV_VAREJO_CONFIG.priceCodes}` : PDV_VAREJO_CONFIG.priceCodes;

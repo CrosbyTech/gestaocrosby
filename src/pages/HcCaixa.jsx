@@ -1070,9 +1070,18 @@ function Encerramento({ sit, busy, acao, post, carregar }) {
   useEffect(() => {
     verificar();
   }, [verificar, sit.dataCaixa, sit.caixasDaData.length, sit.caixa?.caixa?.status]);
+  // trava dos 15 minutos (01/12/2026): quando o prazo acaba, confere de novo para o botão destravar sozinho
+  const viradaEm = v?.viradaRecente?.em || null;
+  const faltam = v?.viradaRecente?.faltamMinutos || 0;
+  useEffect(() => {
+    if (!viradaEm || !faltam) return undefined;
+    const t = setTimeout(verificar, faltam * 60000 + 2000);
+    return () => clearTimeout(t);
+  }, [viradaEm, faltam, verificar]);
   if (erro) return <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700 ring-1 ring-rose-200">{erro}</p>;
   if (!v) return null;
-  const limiteLivre = v.dataCaixa < v.hoje ? v.hoje : maisDias(v.dataCaixa, 1);
+  // mesma conta do servidor: com a data de caixa já adiantada, avançar de novo sempre pede senha
+  const limiteLivre = v.dataCaixa < v.hoje ? v.hoje : v.dataCaixa > v.hoje ? maisDias(v.hoje, 1) : maisDias(v.dataCaixa, 1);
   const pedeAut = proxima > limiteLivre;
   const encerrar = () =>
     acao(() => post('/encerrar', { empresa: v.empresa.code, proximaData: proxima, ...(pedeAut ? { autorizador: { email: autEmail, senha: autSenha } } : {}) }), 'Dia encerrado').then((j) => {
@@ -1090,9 +1099,10 @@ function Encerramento({ sit, busy, acao, post, carregar }) {
             Data de caixa atual: <b className="text-[#000638]">{fmtData(v.dataCaixa)}</b> · hoje {fmtData(v.hoje)}
           </p>
           <p>{v.caixas.length ? `${v.caixas.length} caixa(s) nesta data: ${v.caixas.map((c) => `#${c.id} ${c.status}`).join(' · ')}` : 'Nenhum caixa aberto nesta data.'}</p>
-          {v.caixasAbertos.length > 0 && (
-            <p className="flex items-center gap-1 font-semibold text-rose-700">
-              <Warning size={13} weight="fill" /> {v.motivo}
+          {/* por que não dá para encerrar agora: caixa aberto, data virada há menos de 15 minutos ou dia que ainda não chegou */}
+          {!v.podeEncerrar && v.motivo && (
+            <p data-motivo-encerramento className="flex items-start gap-1 font-semibold text-rose-700">
+              <Warning size={13} weight="fill" className="mt-0.5 shrink-0" /> <span>{v.motivo}</span>
             </p>
           )}
           {v.vendasPendentes.length > 0 && <p className="font-semibold text-amber-700">{v.vendasPendentes.length} venda(s) do dia com a nota ainda não autorizada.</p>}
