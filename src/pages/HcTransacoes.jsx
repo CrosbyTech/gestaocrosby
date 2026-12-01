@@ -79,6 +79,7 @@ const ORIGENS = [
   ['avulso', 'Faturamento avulso'],
   ['transferencia', 'Transferência'],
   ['devolucao', 'Devolução'],
+  ['recebimento', 'Recebimento de transferência'],
 ];
 const NF_CLS = {
   autorizada: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -819,7 +820,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                   <Campo rotulo="Situação">{S?.label}</Campo>
                   <Campo rotulo="Dt. encerramento">{fmtDataHora(d.encerradaEm)}</Campo>
                   <Campo rotulo="Origem">{d.origemNome}</Campo>
-                  {d.ref && <Campo rotulo={d.fonte === 'devolucao' ? 'Solicitação' : 'Pedido'}>{d.ref}</Campo>}
+                  {d.ref && <Campo rotulo={d.fonte === 'devolucao' ? 'Solicitação' : d.fonte === 'entrada' ? 'Origem' : 'Pedido'}>{d.ref}</Campo>}
                   {d.pedido?.canal && <Campo rotulo="Canal">{d.pedido.canal}</Campo>}
                   {d.dataCaixa && <Campo rotulo="Data do caixa">{fmtData(d.dataCaixa)}</Campo>}
                   {d.pedido?.dataVenda && <Campo rotulo="Venda do dia">{fmtData(d.pedido.dataVenda)}</Campo>}
@@ -836,7 +837,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                   <Campo rotulo="Vendedor">
                     {d.vendedor?.code ? `${d.vendedor.code} — ` : ''}
                     {d.vendedor?.nome || '—'}
-                    {ehOwner && (
+                    {ehOwner && d.fonte !== 'entrada' && (
                       <button
                         type="button"
                         onClick={() => setTrocandoVendedor(true)}
@@ -995,7 +996,7 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
               {/* Pagamento */}
               <Secao titulo="Forma de pagamento" icone={CreditCard}>
                 {d.pagamentos.length === 0 ? (
-                  <p className="text-xs text-gray-400">{d.fonte === 'devolucao' ? 'Devolução: sem pagamento (o valor volta ao cliente como crédito).' : 'Sem pagamento registrado.'}</p>
+                  <p className="text-xs text-gray-400">{d.fonte === 'devolucao' ? 'Devolução: sem pagamento (o valor volta ao cliente como crédito).' : d.fonte === 'entrada' ? 'Recebimento de transferência: entrada de mercadoria, sem pagamento.' : 'Sem pagamento registrado.'}</p>
                 ) : (
                   <ul className="divide-y divide-gray-100 text-xs">
                     {d.pagamentos.map((p, i) => (
@@ -1043,7 +1044,42 @@ function DetalheTransacao({ id, onFechar, onAlterada }) {
                     <b>Devolução sem credev.</b> A venda tinha boletos em aberto na emissão. Confira a cobrança com o Financeiro.
                   </p>
                 )}
-                {d.fonte === 'devolucao' ? (
+                {d.fonte === 'entrada' ? (
+                  <div className="text-xs" data-nota-de-entrada>
+                    {d.entrada?.nota ? (
+                      <>
+                        <p className="font-semibold text-gray-800">
+                          NF-e {d.entrada.nota.numero}/{d.entrada.nota.serie} da loja de origem ({d.entrada.emitente.code ? `${d.entrada.emitente.code} · ` : ''}
+                          {d.entrada.emitente.nome || d.entrada.emitente.cnpj}) · {fmtData(d.entrada.nota.emissao)} · {fmtBRL(d.entrada.nota.total)}
+                        </p>
+                        {d.entrada.nota.chave && <p className="mt-0.5 break-all font-mono text-[10.5px] text-gray-500">{d.entrada.nota.chave}</p>}
+                      </>
+                    ) : (
+                      <p className="text-gray-400">Entrada sem nota registrada.</p>
+                    )}
+                    <p className="mt-1.5 rounded-lg bg-purple-50 px-2 py-1.5 text-purple-900 ring-1 ring-purple-200">
+                      Lançada como <b>entrada</b> nesta loja pela operação{' '}
+                      <b>
+                        {d.entrada?.operacao} - {d.entrada?.operacaoNome}
+                      </b>{' '}
+                      (CFOP {d.entrada?.cfop}). Nenhuma nota nova foi emitida: a nota é a da loja de origem.
+                      {d.entrada?.nota?.icms != null ? ` ICMS da nota: ${fmtBRL(d.entrada.nota.icms)} sobre ${fmtBRL(d.entrada.nota.baseIcms)}.` : ''}
+                    </p>
+                    {d.entrada?.recebimento && (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        Conferência: {d.entrada.recebimento.recebido} de {d.entrada.recebimento.esperado} peça(s) recebida(s)
+                        {d.entrada.recebimento.faltando > 0 ? ` · faltaram ${d.entrada.recebimento.faltando}` : ''}
+                        {d.entrada.recebimento.deFora > 0 ? ` · ${d.entrada.recebimento.deFora} de fora` : ''} · {d.entrada.recebimento.por || '—'}
+                      </p>
+                    )}
+                    {d.entrada?.cancelamento && (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        Entrada cancelada em {fmtDataHora(d.entrada.cancelamento.em)} por {d.entrada.cancelamento.por || '—'}
+                        {d.entrada.cancelamento.motivo ? ` · ${d.entrada.cancelamento.motivo}` : ''}
+                      </p>
+                    )}
+                  </div>
+                ) : d.fonte === 'devolucao' ? (
                   d.devolucao?.nfCliente ? (
                     <div className="text-xs">
                       <p className="font-semibold text-gray-800">

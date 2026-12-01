@@ -42,6 +42,10 @@ const SITUACOES = {
   cancelada: { uma: 'cancelada', cls: 'bg-gray-100 text-gray-600 ring-gray-300' },
   erro: { uma: 'com erro', cls: 'bg-rose-50 text-rose-700 ring-rose-200' },
 };
+const MOVIMENTOS = {
+  saida: { label: 'saída', cls: 'bg-sky-50 text-sky-700 ring-sky-200' },
+  entrada: { label: 'entrada', cls: 'bg-purple-50 text-purple-700 ring-purple-200' },
+};
 const Chip = ({ cls, children }) => <span className={`inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-bold ring-1 ${cls}`}>{children}</span>;
 
 // baixa o arquivo que a API devolveu (XML ou .zip), com o nome que ela mandou
@@ -149,6 +153,7 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-bold text-[#000638]">{d ? `${d.tipo} ${d.numero}/${d.serie}` : 'Nota fiscal'}</h3>
             {S && <Chip cls={S.cls}>{S.uma}</Chip>}
+            {d && <Chip cls={MOVIMENTOS[d.movimento].cls}>{MOVIMENTOS[d.movimento].label}</Chip>}
             {d && <span className="text-xs text-gray-500">{d.empresa} · {d.empresaNome}</span>}
             {d && <span className="text-sm font-bold tabular-nums text-[#000638]">{fmtBRL(d.valores.total ?? d.valor)}</span>}
           </div>
@@ -188,6 +193,23 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
                   {d.porQueNao && <div className="mt-0.5 text-gray-600">{d.porQueNao}</div>}
                 </div>
               )}
+              {d.deTerceiros && d.entrada && (
+                <div className="rounded-lg bg-purple-50 px-3 py-2 text-xs text-purple-900 ring-1 ring-purple-200" data-detalhe-entrada>
+                  <b>Entrada de transferência.</b> Esta é a nota que a loja de origem ({d.entrada.emitente.code ? `${d.entrada.emitente.code} · ` : ''}
+                  {d.entrada.emitente.nome || fmtDocumento(d.entrada.emitente.cnpj)}) emitiu, lançada como <b>entrada</b> na loja {d.entrada.loja.code} · {d.entrada.loja.nome} pela operação{' '}
+                  <b>
+                    {d.entrada.operacao} - {d.entrada.operacaoNome}
+                  </b>{' '}
+                  (CFOP {d.entrada.cfop}). Nenhuma nota nova foi emitida.
+                  {d.entrada.recebimento && (
+                    <span className="mt-0.5 block text-purple-800">
+                      Mercadoria conferida por {d.entrada.recebimento.por || '—'} em {fmtDataHora(d.entrada.recebimento.em)}: {d.entrada.recebimento.recebido} de {d.entrada.recebimento.esperado} peça(s)
+                      {d.entrada.recebimento.faltando > 0 ? ` · faltaram ${d.entrada.recebimento.faltando}` : ''}
+                      {d.entrada.recebimento.deFora > 0 ? ` · ${d.entrada.recebimento.deFora} de fora` : ''}
+                    </span>
+                  )}
+                </div>
+              )}
               {d.situacao === 'cancelada' && (
                 <div className="rounded-lg bg-gray-100 px-3 py-2 text-xs text-gray-700 ring-1 ring-gray-300">
                   <b>Cancelada em {fmtDataHora(d.canceladaEm)}</b>
@@ -197,11 +219,13 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
               )}
               <Bloco titulo="Nota fiscal">
                 <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 md:grid-cols-4">
-                  <Campo rotulo="Tipo">{d.tipo} (modelo {d.modelo})</Campo>
+                  <Campo rotulo="Tipo">
+                    {d.tipo} (modelo {d.modelo}) · nota de <b>{MOVIMENTOS[d.movimento].label}</b>
+                  </Campo>
                   <Campo rotulo="Número / série">
                     {d.numero} / {d.serie}
                   </Campo>
-                  <Campo rotulo="Emissão">{fmtDataHora(d.emissao)}</Campo>
+                  <Campo rotulo={d.deTerceiros ? 'Emissão da nota (origem)' : 'Emissão'}>{fmtDataHora(d.deTerceiros ? d.entrada?.emissaoDaNota : d.emissao)}</Campo>
                   <Campo rotulo="Autorização">{d.autorizadaEm ? fmtDataHora(d.autorizadaEm) : '—'}</Campo>
                   <Campo rotulo="Protocolo">{d.protocolo}</Campo>
                   <Campo rotulo="Ambiente">{d.ambiente}</Campo>
@@ -225,16 +249,25 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
               <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                 <Bloco titulo="Emitente">
                   <div className="space-y-1.5">
-                    <Campo rotulo="Loja">
-                      {d.empresa} · {d.empresaNome}
-                    </Campo>
+                    <Campo rotulo={d.deTerceiros ? 'Loja de origem' : 'Loja'}>{d.deTerceiros ? `${d.entrada?.emitente.code ? `${d.entrada.emitente.code} · ` : ''}${d.entrada?.emitente.nome || '—'}` : `${d.empresa} · ${d.empresaNome}`}</Campo>
                     <Campo rotulo="CNPJ">{fmtDocumento(d.cnpjEmitente)}</Campo>
                   </div>
                 </Bloco>
                 <Bloco titulo="Destinatário">
                   <div className="space-y-1.5">
-                    <Campo rotulo="Cliente">{d.cliente.nome ? `${d.cliente.code ? `${d.cliente.code} · ` : ''}${d.cliente.nome}` : 'Consumidor não identificado'}</Campo>
-                    <Campo rotulo="CPF / CNPJ">{fmtDocumento(d.cliente.documento) || '—'}</Campo>
+                    {d.deTerceiros ? (
+                      <>
+                        <Campo rotulo="Loja que recebeu">
+                          {d.entrada?.loja.code} · {d.entrada?.loja.nome}
+                        </Campo>
+                        <Campo rotulo="CNPJ">{fmtDocumento(d.entrada?.loja.cnpj) || '—'}</Campo>
+                      </>
+                    ) : (
+                      <>
+                        <Campo rotulo="Cliente">{d.cliente.nome ? `${d.cliente.code ? `${d.cliente.code} · ` : ''}${d.cliente.nome}` : 'Consumidor não identificado'}</Campo>
+                        <Campo rotulo="CPF / CNPJ">{fmtDocumento(d.cliente.documento) || '—'}</Campo>
+                      </>
+                    )}
                     {d.destinatarioEndereco && <Campo rotulo="Endereço">{d.destinatarioEndereco}</Campo>}
                   </div>
                 </Bloco>
@@ -244,7 +277,7 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
                       nº {d.transacao.numero} · {d.origemNome}
                       {d.operacao ? ` · operação ${d.operacao}` : ''}
                     </Campo>
-                    <Campo rotulo="Vendedor">{d.vendedor}</Campo>
+                    <Campo rotulo={d.deTerceiros ? 'Entrada lançada por' : 'Vendedor'}>{d.vendedor}</Campo>
                     <Campo rotulo="Lançada em">
                       {fmtDataHora(d.transacao.criadaEm)}
                       {d.transacao.criadaPor ? ` · ${d.transacao.criadaPor}` : ''}
@@ -360,6 +393,7 @@ export default function HcRegistroFiscal() {
   const [ate, setAte] = useState(dia());
   const [situacao, setSituacao] = useState(''); // '' = todas
   const [modelo, setModelo] = useState('');
+  const [movimento, setMovimento] = useState(''); // '' = entrada e saída
   const [busca, setBusca] = useState('');
   const [consulta, setConsulta] = useState(null); // o filtro da última busca (paginação, .zip e recarga usam ele)
   const [d, setD] = useState(null);
@@ -391,6 +425,7 @@ export default function HcRegistroFiscal() {
     if (c.ate) p.set('ate', c.ate);
     if (c.situacao) p.set('situacao', c.situacao);
     if (c.modelo) p.set('modelo', c.modelo);
+    if (c.movimento) p.set('movimento', c.movimento);
     if (c.busca) p.set('busca', c.busca);
     for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') p.set(k, v);
     return p.toString();
@@ -424,12 +459,14 @@ export default function HcRegistroFiscal() {
     }
     // todas marcadas = todas as lojas (o servidor entende a lista vazia assim)
     const todas = empresas.length === codigosDasLojas.length;
-    carregar({ empresas: todas ? [] : empresas, de, ate, situacao, modelo, busca: busca.trim(), ...sobre }, 1);
+    carregar({ empresas: todas ? [] : empresas, de, ate, situacao, modelo, movimento, busca: busca.trim(), ...sobre }, 1);
   };
 
   // quantas notas com XML o .zip leva no filtro da busca (as com erro não têm XML válido)
   const noZip = useMemo(() => {
     if (!d || !consulta) return 0;
+    // o servidor diz quantas notas do filtro têm XML (entrada de nota emitida fora do HeadCoach não tem)
+    if (d.xmlNoFiltro != null) return d.xmlNoFiltro;
     if (consulta.situacao === 'autorizada') return d.resumo.autorizadas.qtd;
     if (consulta.situacao === 'cancelada') return d.resumo.canceladas.qtd;
     if (consulta.situacao === 'erro') return 0;
@@ -461,7 +498,8 @@ export default function HcRegistroFiscal() {
       setBaixandoXml(null);
     }
   };
-  const imprimir = (n) => imprimirDanfe(n.id, { cancelada: n.situacao === 'cancelada' }).catch((e) => setAviso({ ok: false, texto: e.message }));
+  // entrada de transferência imprime a nota da loja de origem (é ela que foi lançada na entrada)
+  const imprimir = (n) => imprimirDanfe(n.xmlNotaId ?? n.id, { cancelada: !n.deTerceiros && n.situacao === 'cancelada' }).catch((e) => setAviso({ ok: false, texto: e.message }));
 
   const confirmarAutorizar = async () => {
     if (!autorizar || enviando) return;
@@ -498,7 +536,7 @@ export default function HcRegistroFiscal() {
           </span>
           <span className="text-xs text-gray-500 mt-1">Selecione as empresas, o período e a situação das notas</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(200px,1.4fr)_130px_130px_150px_130px_minmax(170px,1.2fr)_auto] gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(190px,1.4fr)_125px_125px_130px_130px_125px_minmax(160px,1.2fr)_auto] gap-2">
           <div data-filtro-empresa>
             {lojas && lojas.length > 0 ? (
               <FiltroEmpresa empresasSelecionadas={empresasSelecionadas} onSelectEmpresas={setEmpresasSelecionadas} restrictCodes={codigosDasLojas} autoSelectAll />
@@ -524,6 +562,14 @@ export default function HcRegistroFiscal() {
               <option value="autorizada">Autorizadas</option>
               <option value="cancelada">Canceladas</option>
               <option value="erro">Com erro</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Movimento</label>
+            <select data-movimento className={inputCls} value={movimento} onChange={(e) => setMovimento(e.target.value)}>
+              <option value="">Entrada e saída</option>
+              <option value="saida">Saída</option>
+              <option value="entrada">Entrada</option>
             </select>
           </div>
           <div>
@@ -591,6 +637,13 @@ export default function HcRegistroFiscal() {
                 <b className="text-[#000638]">{d.total}</b> nota(s) · <b className="text-[#000638]">{fmtBRL(d.valorTotal)}</b>
               </span>
               <span className="text-gray-300">|</span>
+              <span data-resumo="saida">
+                <b className="text-sky-700">{r.saidas.qtd}</b> saídas ({fmtBRL(r.saidas.valor)})
+              </span>
+              <span data-resumo="entrada">
+                <b className="text-purple-700">{r.entradas.qtd}</b> entradas ({fmtBRL(r.entradas.valor)})
+              </span>
+              <span className="text-gray-300">|</span>
               <span data-resumo="autorizada">
                 <b className="text-emerald-700">{r.autorizadas.qtd}</b> autorizadas ({fmtBRL(r.autorizadas.valor)})
               </span>
@@ -629,12 +682,13 @@ export default function HcRegistroFiscal() {
                 <tr>
                   <th className={th}>Emp.</th>
                   <th className={th}>Loja</th>
+                  <th className={th}>Mov.</th>
                   <th className={th}>Tipo</th>
                   <th className={`${th} text-right`}>Número</th>
                   <th className={th}>Série</th>
                   <th className={th}>Emissão</th>
                   <th className={th}>Situação</th>
-                  <th className={th}>Cliente</th>
+                  <th className={th}>Cliente / emitente</th>
                   <th className={th}>CPF / CNPJ</th>
                   <th className={`${th} text-right`}>Valor</th>
                   <th className={th}>Origem</th>
@@ -653,6 +707,9 @@ export default function HcRegistroFiscal() {
                     <tr key={n.id} data-nota={n.id} data-situacao={n.situacao} onClick={() => setAberta(n.id)} title="Abrir os detalhes da nota" className={`group cursor-pointer hover:bg-indigo-50 ${n.podeAutorizar ? 'bg-rose-50/60' : ''} ${n.situacao === 'cancelada' ? 'text-gray-400' : 'text-gray-800'}`}>
                       <td className={`${td} font-bold tabular-nums text-[#000638]`}>{n.empresa}</td>
                       <td className={`${td} max-w-[150px] truncate`}>{n.empresaNome}</td>
+                      <td className={td} data-movimento-nota={n.movimento}>
+                        <Chip cls={MOVIMENTOS[n.movimento].cls}>{MOVIMENTOS[n.movimento].label}</Chip>
+                      </td>
                       <td className={td}>{n.tipo}</td>
                       <td className={`${td} text-right font-bold tabular-nums`}>{n.numero}</td>
                       <td className={`${td} tabular-nums`}>{n.serie}</td>
@@ -666,7 +723,7 @@ export default function HcRegistroFiscal() {
                       <td className={`${td} tabular-nums`}>{fmtDocumento(n.cliente.documento)}</td>
                       <td className={`${td} text-right font-semibold tabular-nums ${n.situacao === 'cancelada' ? 'line-through' : ''}`}>{fmtBRL(n.valor)}</td>
                       <td className={td}>{n.origemNome}</td>
-                      <td className={`${td} text-right tabular-nums`}>{n.vendaId}</td>
+                      <td className={`${td} text-right tabular-nums`}>{n.transacaoRotulo ?? n.vendaId}</td>
                       <td className={`${td} max-w-[260px] truncate ${n.situacao === 'erro' ? 'text-rose-700' : 'text-gray-500'}`} title={obs} data-motivo={n.situacao === 'erro' ? '' : undefined}>
                         {obs}
                       </td>
@@ -695,7 +752,7 @@ export default function HcRegistroFiscal() {
                 })}
                 {!d.notas.length && (
                   <tr>
-                    <td colSpan={15} className="px-3 py-8 text-center text-xs text-gray-400">
+                    <td colSpan={16} className="px-3 py-8 text-center text-xs text-gray-400">
                       Nenhuma nota neste filtro.
                     </td>
                   </tr>
