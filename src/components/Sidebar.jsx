@@ -1179,6 +1179,8 @@ const headcoach = [
       { name: 'Abertura', href: '/headcoach/caixa/abertura', icon: LockOpen, color: 'text-indigo-600' },
       { name: 'Contagem', href: '/headcoach/caixa/contagem', icon: Coins, color: 'text-indigo-600' },
       { name: 'Fechamento e encerramento', href: '/headcoach/caixa/fechamento', icon: LockKey, color: 'text-indigo-600' },
+      // consulta dos caixas de outros dias: abertura, saldos, contagem e fechamento (Yago, 01/12/2026)
+      { name: 'Histórico', href: '/headcoach/caixa/historico', icon: ListMagnifyingGlass, color: 'text-indigo-600' },
     ],
   },
   {

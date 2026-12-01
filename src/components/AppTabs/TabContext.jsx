@@ -24,6 +24,7 @@ const TABBED_PAGES = {
   '/headcoach/caixa/abertura': { label: 'Caixa · Abertura', ...HC },
   '/headcoach/caixa/contagem': { label: 'Caixa · Contagem', ...HC },
   '/headcoach/caixa/fechamento': { label: 'Caixa · Fechamento', ...HC },
+  '/headcoach/caixa/historico': { label: 'Caixa · Histórico', ...HC },
   '/headcoach/transacoes': { label: 'Transações', ...HC },
   '/headcoach/clientes': { label: 'Clientes', ...HC },
   '/headcoach/contas-receber': { label: 'Contas a Receber HC', ...HC },

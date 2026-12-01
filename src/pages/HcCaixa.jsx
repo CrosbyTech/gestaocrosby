@@ -240,8 +240,8 @@ function VoltarData({ sit, busy, onConfirmar, onCancelar }) {
   );
 }
 
-// comprovante do fechamento (imprime pelo navegador / app do PDV)
-function imprimirComprovante(c) {
+// comprovante do fechamento (imprime pelo navegador / app do PDV) — também usado pelo Histórico de Caixa
+export function imprimirComprovante(c) {
   const r = c.caixa?.resumo || {};
   const formas = Object.entries(r.formas || {});
   const linhas = (pares) => pares.map(([a, b]) => `<tr><td>${a}</td><td style="text-align:right">${b}</td></tr>`).join('');

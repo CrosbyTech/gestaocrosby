@@ -207,6 +207,7 @@ const HcLiberacaoPagamento = lazy(() => import('./pages/HcLiberacaoPagamento'));
 const HcSaldosClientes = lazy(() => import('./pages/HcSaldosClientes'));
 const HcClientes = lazy(() => import('./pages/HcClientes'));
 const HcRegistroFiscal = lazy(() => import('./pages/HcRegistroFiscal'));
+const HcCaixaHistorico = lazy(() => import('./pages/HcCaixaHistorico'));
 const CancelamentoTransacao = lazy(() => import('./pages/CancelamentoTransacao'));
 const LiberacaoDesconto = lazy(() => import('./pages/LiberacaoDesconto'));
 const HcApiDocs = lazy(() => import('./pages/HcApiDocs'));
@@ -406,6 +407,7 @@ const protectedRoutes = [
   { path: '/headcoach/caixa/abertura', component: HcCaixaAbertura },
   { path: '/headcoach/caixa/contagem', component: HcCaixaContagem },
   { path: '/headcoach/caixa/fechamento', component: HcCaixaFechamento },
+  { path: '/headcoach/caixa/historico', component: HcCaixaHistorico },
   { path: '/headcoach/contas-receber', component: HcContasReceber },
   { path: '/headcoach/contas-pagar', component: HcContasPagar },
   { path: '/headcoach/liberacao-pagamento', component: HcLiberacaoPagamento },
