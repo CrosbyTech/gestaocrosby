@@ -11,6 +11,8 @@
 //     dois CNPJs. Entre os dois, em qualquer sentido, NÃO sai nota: fica só a transação
 //     e a saída das peças.
 //   • A Matriz (1) também emite a nota para as outras lojas (Yago, 30/11/2026).
+//   • CONTAGEM FÍSICA (Yago, 30/11/2026): na avulsa com nota, sem leitor, a quantidade pode vir
+//     da contagem digitada item por item (components/ContagemFisica.jsx); o preço vem do servidor.
 // Backend: /api/transferencias/nota (services/transferenciaNota.js).
 import { useAbaAtiva, useAoAtivarAba } from '../components/AppTabs/TabContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +40,7 @@ import {
 import { API_BASE_URL } from '../config/constants';
 import { useAuth } from '../components/AuthContext';
 import { portalConnect, portalDisconnect, portalTags, portalClear } from '../utils/portalApi';
+import ContagemFisica, { limparRascunho } from '../components/ContagemFisica';
 import PortalPotenciaModal from '../components/PortalPotenciaModal';
 import { imprimirDanfe, salvarDanfePdf, avisoDoPdf } from '../utils/danfeAcoes';
 
@@ -107,6 +110,9 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
   const [codigoManual, setCodigoManual] = useState('');
   const [qtdManual, setQtdManual] = useState('1');
   const [manualBusy, setManualBusy] = useState(false);
+  const [modoContagem, setModoContagem] = useState(false);
+  const [contada, setContada] = useState(null); // contagem conferida: { contagem, itens, semPreco }
+  const [declaro, setDeclaro] = useState(false);
   const [confirmar, setConfirmar] = useState(false);
   const [posting, setPosting] = useState(false);
   const [resultado, setResultado] = useState(null);
@@ -130,6 +136,8 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
     setPrep(null);
     setErro('');
     setResultado(null);
+    setModoContagem(false);
+    setContada(null);
     limparLeituras();
     if (!solicitacao && !pessoaDestino) return undefined;
     let vivo = true;
@@ -236,7 +244,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       });
   });
   useEffect(() => {
-    if (!prep || resultado || !abaAtiva) return undefined;
+    if (!prep || resultado || !abaAtiva || modoContagem) return undefined;
     const timer = setInterval(async () => {
       try {
         if (limpandoPortal.current) return;
@@ -254,7 +262,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [prep, resultado, resolverEpc, abaAtiva]);
+  }, [prep, resultado, resolverEpc, abaAtiva, modoContagem]);
   const adicionarManual = async () => {
     const code = codigoManual.trim();
     if (!code || manualBusy) return;
@@ -326,7 +334,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
   };
 
   // ─── conferência ──────────────────────────────────────────────────────────
-  const conf = useMemo(() => {
+  const confLeitura = useMemo(() => {
     const linhas = esperados.map((e) => {
       const l = lidos[e.sku];
       const lido = l ? l.epcs.length + l.manual : 0;
@@ -366,9 +374,23 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       total,
     };
   }, [esperados, lidos, skusPedido, precoLivre, temPedido]);
+  const conf = modoContagem
+    ? {
+        linhas: [],
+        fora: [],
+        esperado: 0,
+        conferidas: (contada?.itens || []).reduce((s, i) => s + i.quantidade, 0),
+        faltando: 0,
+        sobrando: 0,
+        total: round2((contada?.itens || []).reduce((s, i) => s + round2(i.quantidade * i.valorUnit), 0)),
+      }
+    : confLeitura;
+  const avisosContagem = modoContagem ? (contada?.itens || []).filter((i) => i.aviso).length : 0;
+  const chaveContagem = `contagem-fisica:${user?.id || user?.email || 'sem-login'}:${origemCode}:${pessoaDestino || ''}`;
 
   // itens que vão para a nota: só o conferido (com pedido) ou tudo o que foi lido (avulsa)
   const itensDaNota = () => {
+    if (modoContagem) return contada.itens.map((i) => ({ productCode: i.productCode, quantidade: i.quantidade, valorUnit: i.valorUnit }));
     if (!temPedido) return conf.fora.filter((l) => l.total > 0).map((l) => ({ productCode: Number(l.sku), quantidade: l.total, valorUnit: l.preco, nome: l.nome, epcs: l.epcs }));
     return conf.linhas
       .filter((l) => l.conferido > 0)
@@ -387,18 +409,19 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       });
   };
 
-  const semPreco = temPedido ? conf.linhas.some((l) => l.unidades.slice(0, l.conferido).some((u) => !(u.preco > 0))) : conf.fora.some((l) => !(l.preco > 0));
+  const semPreco = modoContagem ? !!contada?.semPreco?.length : temPedido ? conf.linhas.some((l) => l.unidades.slice(0, l.conferido).some((u) => !(u.preco > 0))) : conf.fora.some((l) => !(l.preco > 0));
   const pendencias = [];
   const semNota = !!prep?.semNota; // Brejinho ↔ Matriz: mesmo estoque, sem nota fiscal
   if (prep?.jaEmitida) pendencias.push(prep.jaEmitida.semNota ? `Esta solicitação já foi registrada (transação nº ${prep.jaEmitida.vendaId}).` : `Esta solicitação já tem a NF-e ${prep.jaEmitida.numero}/${prep.jaEmitida.serie}.`);
   for (const p of prep?.pendencias || []) pendencias.push(p);
   if (!seller) pendencias.push('Escolha o vendedor.');
-  if (conf.conferidas === 0) pendencias.push('Ligue o portal e passe as peças.');
+  if (conf.conferidas === 0) pendencias.push(modoContagem ? 'Conte as peças e clique em "Conferir contagem".' : 'Ligue o portal e passe as peças.');
   if (semPreco) pendencias.push('Há peça sem preço.');
+  if (modoContagem && !(user?.name || user?.email)) pendencias.push('Entre com o seu login: a contagem registra quem contou.');
   const podeEmitir = !!prep && !posting && !resultado && pendencias.length === 0;
 
   const emitir = async () => {
-    if (!podeEmitir) return;
+    if (!podeEmitir || (modoContagem && !declaro)) return;
     setPosting(true);
     try {
       const vend = sellers.find((s) => String(s.code) === String(seller));
@@ -409,6 +432,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
         vendedorCode: Number(seller),
         vendedorNome: vend?.name || null,
         itens: itensDaNota(),
+        ...(modoContagem ? { contagem: contada.contagem } : {}),
         faltando: conf.linhas.filter((l) => l.falta > 0).map((l) => ({ productCode: l.sku, name: l.nome, quantidade: l.falta })),
         sobrando: temPedido
           ? [...conf.linhas.filter((l) => l.sobra > 0).map((l) => ({ productCode: l.sku, name: l.nome, quantidade: l.sobra })), ...conf.fora.map((l) => ({ productCode: l.sku, name: l.nome, quantidade: l.total }))]
@@ -424,6 +448,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
       }
       setResultado(j.data);
       setConfirmar(false);
+      if (modoContagem) limparRascunho(chaveContagem);
       beep(!!j.data.fiscal?.ok);
       avisar(j.data.fiscal?.ok ? 'ok' : 'erro', j.message);
       onConcluida?.(j.data);
@@ -605,6 +630,41 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
                 {prep.solicitacao?.observacao && <p className="mt-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900 ring-1 ring-amber-200">{prep.solicitacao.observacao}</p>}
               </section>
 
+              {!solicitacao && !semNota && !resultado && (
+                <div className="inline-flex rounded-lg bg-gray-100 p-0.5" data-modo>
+                  {[
+                    [false, 'Portal / código'],
+                    [true, 'Contagem por Excel'],
+                  ].map(([modo, rot]) => (
+                    <button
+                      key={rot}
+                      type="button"
+                      disabled={posting}
+                      onClick={() => {
+                        if (modo === modoContagem) return;
+                        if (modo && portalLigado) alternarPortal();
+                        limparLeituras();
+                        setContada(null);
+                        setModoContagem(modo);
+                      }}
+                      className={`h-9 rounded-md px-3 text-xs font-bold ${modoContagem === modo ? 'bg-[#000638] text-white' : 'text-[#000638] hover:bg-white'}`}
+                    >
+                      {rot}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {modoContagem && (
+                <ContagemFisica
+                  key={chaveContagem}
+                  chave={chaveContagem}
+                  origem={origemCode}
+                  por={user?.name || user?.email || ''}
+                  bloqueado={posting || confirmar || !!resultado}
+                  onRevisada={setContada}
+                />
+              )}
+              {!modoContagem && (
               <section className="rounded-xl border border-gray-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-center gap-3 px-3 py-2">
                   <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#000638]">
@@ -756,10 +816,12 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
                   </p>
                 )}
               </section>
+              )}
             </div>
 
             {/* ── direita ── */}
             <div className="space-y-2">
+              {!modoContagem && (
               <section className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
                 <div className="mb-2 flex items-center gap-1.5">
                   <Broadcast size={15} className="text-[#000638]" />
@@ -808,6 +870,7 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
                   </div>
                 </div>
               </section>
+              )}
 
               <section className="rounded-xl border border-gray-200 bg-white p-3 text-xs shadow-sm">
                 <div className="space-y-1">
@@ -885,7 +948,12 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
                   </div>
                 ) : (
                   <>
-                    <button onClick={() => setConfirmar(true)} disabled={!podeEmitir} className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-40">
+                    <button
+                      onClick={() => {
+                        setDeclaro(false);
+                        setConfirmar(true);
+                      }}
+                      disabled={!podeEmitir} className="mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-40">
                       <Receipt size={16} weight="bold" /> {semNota ? 'REGISTRAR MOVIMENTAÇÃO' : 'EMITIR NOTA E TRANSFERIR'} ({conf.conferidas} pç)
                     </button>
                     {pendencias.length > 0 && (
@@ -946,12 +1014,22 @@ const TransferenciaNota99 = ({ solicitacao = null, onConcluida, onSair }) => {
                   </p>
                 )}
               </div>
+              {modoContagem && (
+                <>
+                  <p className="text-[11px] text-gray-500">{contada?.itens?.length || 0} item(ns) · preço: atacado − 25%</p>
+                  {avisosContagem > 0 && <p className="text-[11px] font-semibold text-amber-700">{avisosContagem} item(ns) acima do saldo do TOTVS: reconte antes de emitir.</p>}
+                  <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900 ring-1 ring-amber-200">
+                    <input type="checkbox" checked={declaro} onChange={(e) => setDeclaro(e.target.checked)} disabled={posting} className="mb-0 mt-0.5" />
+                    As quantidades foram contadas fisicamente e são as peças que vão sair nesta transferência.
+                  </label>
+                </>
+              )}
               <p className="text-[11px] text-gray-500">{semNota ? 'Nenhuma nota é emitida. A transferência fica registrada no HeadCoach (aba Transações).' : 'A nota é real (SEFAZ). A transferência fica registrada no HeadCoach (aba Transações).'}</p>
               <div className="flex gap-2 pt-2">
                 <button onClick={() => setConfirmar(false)} disabled={posting} className="h-11 flex-1 rounded-xl text-sm font-bold text-gray-600 ring-1 ring-gray-300 disabled:opacity-50">
                   Cancelar
                 </button>
-                <button onClick={emitir} disabled={!podeEmitir} className="inline-flex h-11 flex-[2] items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+                <button onClick={emitir} disabled={!podeEmitir || (modoContagem && !declaro)} className="inline-flex h-11 flex-[2] items-center justify-center gap-2 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
                   {posting ? <Spinner size={16} className="animate-spin" /> : <Receipt size={16} weight="bold" />} {semNota ? 'Registrar sem nota' : 'Emitir NF-e e transferir'}
                 </button>
               </div>
