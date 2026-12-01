@@ -2,20 +2,23 @@
 // HEADCOACH › FINANCEIRO › FISCAL › REGISTRO FISCAL (Yago, 01/12/2026)
 // Todas as notas fiscais emitidas pelo HeadCoach (NF-e e NFC-e): autorizadas,
 // canceladas e as que pararam com erro — de uma loja, de várias ou de todas.
+// Os dados só carregam ao clicar em BUSCAR. Clicar na nota abre os detalhes.
 // Daqui dá para baixar todos os XML do filtro num .zip (uma pasta por loja),
 // baixar o XML de uma nota, imprimir e AUTORIZAR a nota que deu erro.
 // API: /api/hc/fiscal (exige login) — services/hcRegistroFiscal.js
 // ============================================================================
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Scroll, MagnifyingGlass, Spinner, X, CaretLeft, CaretRight, CaretDown, DownloadSimple, FileArchive, Printer, CheckCircle, WarningCircle, Prohibit, Storefront, ArrowsClockwise, Copy } from '@phosphor-icons/react';
+import { Scroll, MagnifyingGlass, Spinner, X, CaretLeft, CaretRight, DownloadSimple, FileArchive, Printer, ArrowsClockwise, Copy, Funnel, CheckCircle } from '@phosphor-icons/react';
 import PageTitle from '../components/ui/PageTitle';
+import FiltroEmpresa from '../components/FiltroEmpresa';
 import { apiJson, apiFetch } from '../utils/apiAuth';
 import { imprimirDanfe } from '../utils/danfeAcoes';
 
 const API = '/api/hc/fiscal';
-const inputCls = 'mb-0 h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#000638]/30';
-const labelCls = 'mb-1 block text-[10.5px] font-semibold uppercase tracking-wide text-gray-500';
-const btn = 'inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-semibold disabled:opacity-50';
+// padrão dos filtros do projeto (Contas a Receber, Consulta de NFs…)
+const labelCls = 'block text-xs font-semibold mb-0.5 text-[#000638]';
+const inputCls = 'mb-0 border border-[#000638]/30 rounded-lg px-2 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-[#000638] bg-[#f8f9fb] text-[#000638] placeholder:text-gray-400 text-xs';
+const btnMini = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10px] font-semibold disabled:opacity-50';
 
 const fmtBRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtDataHora = (d) => (d ? new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -27,22 +30,16 @@ const fmtDocumento = (v) => {
   if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
   return v || '';
 };
+const fmtChave = (c) => String(c || '').replace(/(\d{4})(?=\d)/g, '$1 ');
 const dia = (d = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Recife' }).format(d);
 const inicioDoMes = (d = new Date()) => `${dia(d).slice(0, 8)}01`;
-const mesPassado = () => {
-  const [a, m] = dia().split('-').map(Number);
-  const ini = new Date(Date.UTC(a, m - 2, 1, 12));
-  const fim = new Date(Date.UTC(a, m - 1, 0, 12));
-  return { de: ini.toISOString().slice(0, 10), ate: fim.toISOString().slice(0, 10) };
-};
 
 const SITUACOES = {
-  autorizada: { label: 'Autorizadas', uma: 'autorizada', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200', icone: CheckCircle, cor: 'text-emerald-600' },
-  cancelada: { label: 'Canceladas', uma: 'cancelada', cls: 'bg-gray-100 text-gray-600 ring-gray-300', icone: Prohibit, cor: 'text-gray-500' },
-  erro: { label: 'Com erro', uma: 'com erro', cls: 'bg-rose-50 text-rose-700 ring-rose-200', icone: WarningCircle, cor: 'text-rose-600' },
+  autorizada: { uma: 'autorizada', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
+  cancelada: { uma: 'cancelada', cls: 'bg-gray-100 text-gray-600 ring-gray-300' },
+  erro: { uma: 'com erro', cls: 'bg-rose-50 text-rose-700 ring-rose-200' },
 };
-
-const Chip = ({ cls, children }) => <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold ring-1 ${cls}`}>{children}</span>;
+const Chip = ({ cls, children }) => <span className={`inline-flex items-center rounded-full px-1.5 py-px text-[10px] font-bold ring-1 ${cls}`}>{children}</span>;
 
 // baixa o arquivo que a API devolveu (XML ou .zip), com o nome que ela mandou
 async function baixarArquivo(rota, nomePadrao, timeoutMs = 120000) {
@@ -64,62 +61,20 @@ async function baixarArquivo(rota, nomePadrao, timeoutMs = 120000) {
   return { nome, total };
 }
 
-// ─── Escolha das lojas (uma, várias ou todas) ────────────────────────────────
-function SeletorLojas({ lojas, escolhidas, onChange }) {
-  const [aberto, setAberto] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!aberto) return undefined;
-    const fora = (e) => ref.current && !ref.current.contains(e.target) && setAberto(false);
-    document.addEventListener('mousedown', fora);
-    return () => document.removeEventListener('mousedown', fora);
-  }, [aberto]);
-  const todas = escolhidas.length === 0;
-  const rotulo = todas ? 'Todas as lojas' : escolhidas.length === 1 ? `${escolhidas[0]} · ${lojas.find((l) => l.code === escolhidas[0])?.nome || ''}` : `${escolhidas.length} lojas: ${escolhidas.join(', ')}`;
-  const alternar = (c) => onChange(escolhidas.includes(c) ? escolhidas.filter((x) => x !== c) : [...escolhidas, c].sort((a, b) => a - b));
-  return (
-    <div className="relative" ref={ref}>
-      <button type="button" data-lojas className={`${inputCls} flex items-center justify-between gap-2 text-left`} onClick={() => setAberto((v) => !v)}>
-        <span className="truncate">
-          <Storefront size={14} className="mr-1.5 inline text-indigo-600" />
-          {rotulo}
-        </span>
-        <CaretDown size={12} className="shrink-0 text-gray-400" />
-      </button>
-      {aberto && (
-        <div className="absolute left-0 right-0 z-30 mt-1 max-h-80 overflow-auto rounded-lg border border-gray-200 bg-white py-1 shadow-xl" data-lojas-lista>
-          <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm font-semibold text-[#000638] hover:bg-indigo-50">
-            <input type="checkbox" className="mb-0" checked={todas} onChange={() => onChange([])} /> Todas as lojas
-          </label>
-          <div className="my-1 border-t border-gray-100" />
-          {lojas.map((l) => (
-            <label key={l.code} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-indigo-50" data-loja={l.code}>
-              <input type="checkbox" className="mb-0" checked={escolhidas.includes(l.code)} onChange={() => alternar(l.code)} />
-              <span className="w-8 shrink-0 font-semibold tabular-nums text-gray-500">{l.code}</span>
-              <span className="truncate">{l.nome}</span>
-              {l.uf && <span className="ml-auto text-[10.5px] text-gray-400">{l.uf}</span>}
-            </label>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── Confirmação de autorizar a nota ─────────────────────────────────────────
 function AutorizarModal({ nota, enviando, onConfirmar, onFechar }) {
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-3" onClick={() => !enviando && onFechar()}>
-      <div className="w-full max-w-lg rounded-2xl bg-white p-4 shadow-2xl" onClick={(e) => e.stopPropagation()} data-modal-autorizar>
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-3" onClick={() => !enviando && onFechar()}>
+      <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-2xl" onClick={(e) => e.stopPropagation()} data-modal-autorizar>
         <div className="flex items-start justify-between gap-3">
-          <h3 className="text-base font-bold text-[#000638]">
+          <h3 className="text-sm font-bold text-[#000638]">
             Autorizar a {nota.tipo} {nota.numero}/{nota.serie}?
           </h3>
           <button type="button" className="rounded p-1 text-gray-400 hover:bg-gray-100" onClick={onFechar} disabled={enviando}>
-            <X size={16} />
+            <X size={15} />
           </button>
         </div>
-        <dl className="mt-3 grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-sm">
+        <dl className="mt-3 grid grid-cols-[110px_1fr] gap-x-3 gap-y-1 text-xs">
           <dt className="text-gray-500">Loja</dt>
           <dd className="font-semibold">
             {nota.empresa} · {nota.empresaNome}
@@ -135,15 +90,15 @@ function AutorizarModal({ nota, enviando, onConfirmar, onFechar }) {
           <dt className="text-gray-500">O que deu errado</dt>
           <dd className="text-rose-700">{nota.motivo}</dd>
         </dl>
-        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">
+        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-900 ring-1 ring-amber-200">
           A nota é enviada de verdade à SEFAZ agora, com o mesmo número. Se for autorizada, a transação sai de “em andamento” e passa a contar no caixa, no contas a receber e no ranking. Confira se essa venda realmente aconteceu antes de autorizar.
         </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className={`${btn} h-9 bg-gray-100 text-gray-700 hover:bg-gray-200`} onClick={onFechar} disabled={enviando}>
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" className="h-7 rounded-lg bg-gray-100 px-3 text-xs font-semibold text-gray-700 hover:bg-gray-200 disabled:opacity-50" onClick={onFechar} disabled={enviando}>
             Voltar
           </button>
-          <button type="button" data-confirmar-autorizar className={`${btn} h-9 bg-[#000638] px-4 text-white hover:bg-[#000638]/90`} onClick={onConfirmar} disabled={enviando}>
-            {enviando ? <Spinner size={14} className="animate-spin" /> : <ArrowsClockwise size={14} weight="bold" />} {enviando ? 'Enviando à SEFAZ…' : 'Autorizar a nota'}
+          <button type="button" data-confirmar-autorizar className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#000638] px-3 text-xs font-semibold text-white hover:bg-[#fe0000] disabled:opacity-50" onClick={onConfirmar} disabled={enviando}>
+            {enviando ? <Spinner size={12} className="animate-spin" /> : <ArrowsClockwise size={12} weight="bold" />} {enviando ? 'Enviando à SEFAZ…' : 'Autorizar a nota'}
           </button>
         </div>
       </div>
@@ -151,22 +106,267 @@ function AutorizarModal({ nota, enviando, onConfirmar, onFechar }) {
   );
 }
 
+// ─── Detalhes da nota ────────────────────────────────────────────────────────
+const Bloco = ({ titulo, children, className = '' }) => (
+  <section className={`rounded-lg border border-gray-200 bg-white p-2.5 ${className}`}>
+    <h4 className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-gray-500">{titulo}</h4>
+    {children}
+  </section>
+);
+const Campo = ({ rotulo, children }) => (
+  <div className="min-w-0">
+    <div className="text-[10px] text-gray-500">{rotulo}</div>
+    <div className="break-words text-xs text-gray-900">{children ?? '—'}</div>
+  </div>
+);
+
+function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  useEffect(() => {
+    let vivo = true;
+    setErro('');
+    apiJson(`${API}/notas/${id}`)
+      .then((j) => vivo && setD(j.data))
+      .catch((e) => vivo && setErro(e.message));
+    return () => {
+      vivo = false;
+    };
+  }, [id, versao]);
+  useEffect(() => {
+    const esc = (e) => e.key === 'Escape' && onFechar();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onFechar]);
+  const S = d ? SITUACOES[d.situacao] : null;
+  return (
+    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/40 p-3" onClick={onFechar}>
+      <div className="my-4 w-full max-w-4xl rounded-xl bg-gray-50 shadow-2xl" onClick={(e) => e.stopPropagation()} data-detalhe-nota>
+        <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-gray-200 bg-white px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-bold text-[#000638]">{d ? `${d.tipo} ${d.numero}/${d.serie}` : 'Nota fiscal'}</h3>
+            {S && <Chip cls={S.cls}>{S.uma}</Chip>}
+            {d && <span className="text-xs text-gray-500">{d.empresa} · {d.empresaNome}</span>}
+            {d && <span className="text-sm font-bold tabular-nums text-[#000638]">{fmtBRL(d.valores.total ?? d.valor)}</span>}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {d?.podeAutorizar && (
+              <button type="button" className={`${btnMini} h-7 bg-[#000638] px-2 text-white hover:bg-[#fe0000]`} onClick={() => onAutorizar(d)}>
+                <ArrowsClockwise size={12} weight="bold" /> Autorizar
+              </button>
+            )}
+            {d?.temXml && (
+              <>
+                <button type="button" className={`${btnMini} h-7 bg-indigo-50 px-2 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100`} onClick={() => onXml(d)}>
+                  <DownloadSimple size={12} weight="bold" /> XML
+                </button>
+                <button type="button" className={`${btnMini} h-7 bg-gray-100 px-2 text-gray-700 hover:bg-gray-200`} onClick={() => onImprimir(d)}>
+                  <Printer size={12} /> Imprimir
+                </button>
+              </>
+            )}
+            <button type="button" className="rounded p-1 text-gray-400 hover:bg-gray-100" onClick={onFechar} title="Fechar">
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+        <div className="space-y-2 p-3">
+          {erro && <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-900 ring-1 ring-rose-200">{erro}</div>}
+          {!d && !erro && (
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-gray-500">
+              <Spinner size={14} className="animate-spin" /> Carregando a nota…
+            </div>
+          )}
+          {d && (
+            <>
+              {d.situacao === 'erro' && (
+                <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-900 ring-1 ring-rose-200" data-detalhe-motivo>
+                  <b>A nota não foi autorizada:</b> {d.motivo}
+                  {d.porQueNao && <div className="mt-0.5 text-gray-600">{d.porQueNao}</div>}
+                </div>
+              )}
+              {d.situacao === 'cancelada' && (
+                <div className="rounded-lg bg-gray-100 px-3 py-2 text-xs text-gray-700 ring-1 ring-gray-300">
+                  <b>Cancelada em {fmtDataHora(d.canceladaEm)}</b>
+                  {d.cancelJustificativa ? ` · ${d.cancelJustificativa}` : ''}
+                  {d.cancelProtocolo ? ` · protocolo ${d.cancelProtocolo}` : ''}
+                </div>
+              )}
+              <Bloco titulo="Nota fiscal">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 md:grid-cols-4">
+                  <Campo rotulo="Tipo">{d.tipo} (modelo {d.modelo})</Campo>
+                  <Campo rotulo="Número / série">
+                    {d.numero} / {d.serie}
+                  </Campo>
+                  <Campo rotulo="Emissão">{fmtDataHora(d.emissao)}</Campo>
+                  <Campo rotulo="Autorização">{d.autorizadaEm ? fmtDataHora(d.autorizadaEm) : '—'}</Campo>
+                  <Campo rotulo="Protocolo">{d.protocolo}</Campo>
+                  <Campo rotulo="Ambiente">{d.ambiente}</Campo>
+                  <div className="col-span-2">
+                    <Campo rotulo="Natureza da operação">{d.naturezaOperacao}</Campo>
+                  </div>
+                  <div className="col-span-2 md:col-span-4">
+                    <Campo rotulo="Chave de acesso">
+                      {d.chave ? (
+                        <span className="font-mono text-[11px]">
+                          {fmtChave(d.chave)}
+                          <button type="button" className="ml-1 rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600" title="Copiar a chave" onClick={() => navigator.clipboard?.writeText(d.chave)}>
+                            <Copy size={11} />
+                          </button>
+                        </span>
+                      ) : null}
+                    </Campo>
+                  </div>
+                </div>
+              </Bloco>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                <Bloco titulo="Emitente">
+                  <div className="space-y-1.5">
+                    <Campo rotulo="Loja">
+                      {d.empresa} · {d.empresaNome}
+                    </Campo>
+                    <Campo rotulo="CNPJ">{fmtDocumento(d.cnpjEmitente)}</Campo>
+                  </div>
+                </Bloco>
+                <Bloco titulo="Destinatário">
+                  <div className="space-y-1.5">
+                    <Campo rotulo="Cliente">{d.cliente.nome ? `${d.cliente.code ? `${d.cliente.code} · ` : ''}${d.cliente.nome}` : 'Consumidor não identificado'}</Campo>
+                    <Campo rotulo="CPF / CNPJ">{fmtDocumento(d.cliente.documento) || '—'}</Campo>
+                    {d.destinatarioEndereco && <Campo rotulo="Endereço">{d.destinatarioEndereco}</Campo>}
+                  </div>
+                </Bloco>
+                <Bloco titulo="Transação">
+                  <div className="space-y-1.5">
+                    <Campo rotulo="Número · origem">
+                      nº {d.transacao.numero} · {d.origemNome}
+                      {d.operacao ? ` · operação ${d.operacao}` : ''}
+                    </Campo>
+                    <Campo rotulo="Vendedor">{d.vendedor}</Campo>
+                    <Campo rotulo="Lançada em">
+                      {fmtDataHora(d.transacao.criadaEm)}
+                      {d.transacao.criadaPor ? ` · ${d.transacao.criadaPor}` : ''}
+                    </Campo>
+                  </div>
+                </Bloco>
+              </div>
+              <Bloco titulo={`Peças · ${d.itens.reduce((s, i) => s + i.quantidade, 0)}`}>
+                <div className="overflow-x-auto">
+                  <table className="w-full whitespace-nowrap text-[11px]">
+                    <thead className="text-[10px] uppercase tracking-wide text-gray-500">
+                      <tr className="border-b border-gray-200">
+                        <th className="py-1 pr-2 text-left">#</th>
+                        <th className="py-1 pr-2 text-left">Código</th>
+                        <th className="py-1 pr-2 text-left">Produto</th>
+                        <th className="py-1 pr-2 text-left">NCM</th>
+                        <th className="py-1 pr-2 text-left">CFOP</th>
+                        <th className="py-1 pr-2 text-right">Qtd</th>
+                        <th className="py-1 pr-2 text-right">Unitário</th>
+                        <th className="py-1 pr-2 text-right">Desc. unit.</th>
+                        <th className="py-1 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {d.itens.map((i) => (
+                        <tr key={i.seq}>
+                          <td className="py-1 pr-2 text-gray-400">{i.seq}</td>
+                          <td className="py-1 pr-2 tabular-nums">{i.codigo}</td>
+                          <td className="max-w-[320px] truncate py-1 pr-2" title={i.nome}>{i.nome}</td>
+                          <td className={`py-1 pr-2 tabular-nums ${i.ncm ? '' : 'font-bold text-rose-600'}`}>{i.ncm || 'sem NCM'}</td>
+                          <td className="py-1 pr-2 tabular-nums">{i.cfop || '—'}</td>
+                          <td className="py-1 pr-2 text-right tabular-nums">{i.quantidade}</td>
+                          <td className="py-1 pr-2 text-right tabular-nums">{fmtBRL(i.valorUnit)}</td>
+                          <td className="py-1 pr-2 text-right tabular-nums text-gray-500">{i.descontoUnit ? fmtBRL(i.descontoUnit) : '—'}</td>
+                          <td className="py-1 text-right font-semibold tabular-nums">{fmtBRL(i.total)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Bloco>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                <Bloco titulo="Valores e impostos">
+                  <div className="grid grid-cols-4 gap-x-3 gap-y-1.5">
+                    <Campo rotulo="Produtos">{fmtBRL(d.valores.produtos)}</Campo>
+                    <Campo rotulo="Desconto">{fmtBRL(d.valores.desconto)}</Campo>
+                    <Campo rotulo="Frete">{fmtBRL(d.valores.frete)}</Campo>
+                    <Campo rotulo="Total da nota">
+                      <b>{fmtBRL(d.valores.total)}</b>
+                    </Campo>
+                    <Campo rotulo="Base do ICMS">{d.valores.baseIcms != null ? fmtBRL(d.valores.baseIcms) : '—'}</Campo>
+                    <Campo rotulo="ICMS">{d.valores.icms != null ? fmtBRL(d.valores.icms) : '—'}</Campo>
+                    <Campo rotulo="PIS">{d.valores.pis != null ? fmtBRL(d.valores.pis) : '—'}</Campo>
+                    <Campo rotulo="COFINS">{d.valores.cofins != null ? fmtBRL(d.valores.cofins) : '—'}</Campo>
+                  </div>
+                </Bloco>
+                <Bloco titulo="Pagamento">
+                  {d.pagamentos.length ? (
+                    <ul className="space-y-1 text-xs">
+                      {d.pagamentos.map((p, i) => (
+                        <li key={i} className="flex items-baseline justify-between gap-2">
+                          <span>
+                            {p.formaNome}
+                            {p.parcelas > 1 ? ` · ${p.parcelas}x` : ''}
+                            {p.bandeira ? ` · ${p.bandeira}` : ''}
+                            <span className="text-[10.5px] text-gray-500">
+                              {p.nsu ? ` · NSU ${p.nsu}` : ''}
+                              {p.autorizacao ? ` · aut ${p.autorizacao}` : ''}
+                              {p.troco ? ` · troco ${fmtBRL(p.troco)}` : ''}
+                            </span>
+                          </span>
+                          <b className="tabular-nums">{fmtBRL(p.valor)}</b>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-gray-400">Sem pagamento registrado.</p>
+                  )}
+                </Bloco>
+              </div>
+              {d.informacoesComplementares && (
+                <Bloco titulo="Informações complementares">
+                  <p className="break-words text-[11px] text-gray-700">{d.informacoesComplementares}</p>
+                </Bloco>
+              )}
+              {d.outrasTentativas.length > 0 && (
+                <Bloco titulo="Outras tentativas de nota desta transação">
+                  <ul className="space-y-1 text-[11px]">
+                    {d.outrasTentativas.map((o) => (
+                      <li key={o.id}>
+                        <b>
+                          {o.tipo} {o.numero}/{o.serie}
+                        </b>{' '}
+                        <Chip cls={SITUACOES[o.situacao].cls}>{SITUACOES[o.situacao].uma}</Chip> <span className="text-gray-500">{fmtDataHora(o.em)}</span>
+                        {o.situacao === 'erro' && o.motivo ? <span className="text-rose-700"> · {o.motivo}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </Bloco>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function HcRegistroFiscal() {
-  const [lojas, setLojas] = useState([]);
-  const [empresas, setEmpresas] = useState([]); // vazio = todas as lojas
+  const [lojas, setLojas] = useState(null); // lojas que emitem nota pelo HeadCoach (as que o usuário enxerga)
+  const [empresasSelecionadas, setEmpresasSelecionadas] = useState([]);
   const [de, setDe] = useState(inicioDoMes());
   const [ate, setAte] = useState(dia());
   const [situacao, setSituacao] = useState(''); // '' = todas
   const [modelo, setModelo] = useState('');
   const [busca, setBusca] = useState('');
-  const [buscaAplicada, setBuscaAplicada] = useState('');
-  const [pagina, setPagina] = useState(1);
+  const [consulta, setConsulta] = useState(null); // o filtro da última busca (paginação, .zip e recarga usam ele)
   const [d, setD] = useState(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState(null); // { ok, texto }
   const [baixando, setBaixando] = useState(false);
   const [baixandoXml, setBaixandoXml] = useState(null);
+  const [aberta, setAberta] = useState(null);
+  const [versaoDetalhe, setVersaoDetalhe] = useState(0);
   const [autorizar, setAutorizar] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const pedido = useRef(0);
@@ -174,71 +374,71 @@ export default function HcRegistroFiscal() {
   useEffect(() => {
     apiJson(`${API}/lojas`)
       .then((j) => setLojas(j.data || []))
-      .catch((e) => setErro(e.message));
+      .catch((e) => {
+        setLojas([]);
+        setErro(e.message);
+      });
   }, []);
+  const codigosDasLojas = useMemo(() => (lojas || []).map((l) => String(l.code)), [lojas]);
 
-  // a busca digitada só vale depois de uma pausa (ou do Enter)
-  useEffect(() => {
-    const t = setTimeout(() => setBuscaAplicada(busca.trim()), 450);
-    return () => clearTimeout(t);
-  }, [busca]);
-
-  const query = useCallback(
-    (extra = {}) => {
-      const p = new URLSearchParams();
-      if (empresas.length) p.set('empresas', empresas.join(','));
-      if (de) p.set('de', de);
-      if (ate) p.set('ate', ate);
-      if (situacao) p.set('situacao', situacao);
-      if (modelo) p.set('modelo', modelo);
-      if (buscaAplicada) p.set('busca', buscaAplicada);
-      for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') p.set(k, v);
-      return p.toString();
-    },
-    [empresas, de, ate, situacao, modelo, buscaAplicada],
-  );
-
-  const carregar = useCallback(
-    async (pg = 1) => {
-      const meu = ++pedido.current;
-      setCarregando(true);
-      setErro('');
-      try {
-        const j = await apiJson(`${API}/notas?${query({ pagina: pg })}`);
-        if (meu !== pedido.current) return;
-        setD(j.data);
-        setPagina(j.data.pagina);
-      } catch (e) {
-        if (meu === pedido.current) setErro(e.message);
-      } finally {
-        if (meu === pedido.current) setCarregando(false);
-      }
-    },
-    [query],
-  );
-  useEffect(() => {
-    carregar(1);
-  }, [carregar]);
-
-  const periodo = (a, b) => {
-    setDe(a);
-    setAte(b);
+  const montarQuery = (c, extra = {}) => {
+    const p = new URLSearchParams();
+    if (c.empresas.length) p.set('empresas', c.empresas.join(','));
+    if (c.de) p.set('de', c.de);
+    if (c.ate) p.set('ate', c.ate);
+    if (c.situacao) p.set('situacao', c.situacao);
+    if (c.modelo) p.set('modelo', c.modelo);
+    if (c.busca) p.set('busca', c.busca);
+    for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') p.set(k, v);
+    return p.toString();
   };
 
-  // quantas notas com XML o .zip leva no filtro atual (as com erro não têm XML válido)
+  const carregar = useCallback(async (c, pg = 1) => {
+    const meu = ++pedido.current;
+    setCarregando(true);
+    setErro('');
+    try {
+      const j = await apiJson(`${API}/notas?${montarQuery(c, { pagina: pg })}`);
+      if (meu !== pedido.current) return;
+      setD(j.data);
+      setConsulta(c);
+    } catch (e) {
+      if (meu === pedido.current) setErro(e.message);
+    } finally {
+      if (meu === pedido.current) setCarregando(false);
+    }
+  }, []);
+
+  // só carrega quando clica em BUSCAR
+  const buscar = (e, sobre = {}) => {
+    e?.preventDefault?.();
+    setAviso(null);
+    // o filtro padrão lista todas as empresas do grupo; aqui só valem as que emitem nota pelo HeadCoach
+    const empresas = empresasSelecionadas.map((x) => Number(x.cd_empresa)).filter((c) => codigosDasLojas.includes(String(c)));
+    if (!empresas.length) {
+      setErro('Selecione ao menos uma empresa que emite nota pelo HeadCoach.');
+      return;
+    }
+    // todas marcadas = todas as lojas (o servidor entende a lista vazia assim)
+    const todas = empresas.length === codigosDasLojas.length;
+    carregar({ empresas: todas ? [] : empresas, de, ate, situacao, modelo, busca: busca.trim(), ...sobre }, 1);
+  };
+
+  // quantas notas com XML o .zip leva no filtro da busca (as com erro não têm XML válido)
   const noZip = useMemo(() => {
-    if (!d) return 0;
-    if (situacao === 'autorizada') return d.resumo.autorizadas.qtd;
-    if (situacao === 'cancelada') return d.resumo.canceladas.qtd;
+    if (!d || !consulta) return 0;
+    if (consulta.situacao === 'autorizada') return d.resumo.autorizadas.qtd;
+    if (consulta.situacao === 'cancelada') return d.resumo.canceladas.qtd;
+    if (consulta.situacao === 'erro') return 0;
     return d.resumo.autorizadas.qtd + d.resumo.canceladas.qtd;
-  }, [d, situacao]);
+  }, [d, consulta]);
 
   const baixarZip = async () => {
-    if (baixando || !noZip) return;
+    if (baixando || !noZip || !consulta) return;
     setBaixando(true);
     setAviso(null);
     try {
-      const r = await baixarArquivo(`${API}/xml.zip?${query()}`, 'xml-notas-fiscais.zip', 900000);
+      const r = await baixarArquivo(`${API}/xml.zip?${montarQuery(consulta)}`, 'xml-notas-fiscais.zip', 900000);
       setAviso({ ok: true, texto: `${r.total || noZip} XML baixados em ${r.nome} (uma pasta por loja, com a relação das notas em planilha).` });
     } catch (e) {
       setAviso({ ok: false, texto: e.name === 'AbortError' ? 'O download demorou demais e foi interrompido: tente um período menor ou menos lojas.' : e.message });
@@ -258,6 +458,7 @@ export default function HcRegistroFiscal() {
       setBaixandoXml(null);
     }
   };
+  const imprimir = (n) => imprimirDanfe(n.id, { cancelada: n.situacao === 'cancelada' }).catch((e) => setAviso({ ok: false, texto: e.message }));
 
   const confirmarAutorizar = async () => {
     if (!autorizar || enviando) return;
@@ -271,104 +472,100 @@ export default function HcRegistroFiscal() {
     } finally {
       setEnviando(false);
       setAutorizar(null);
-      carregar(pagina);
+      setVersaoDetalhe((v) => v + 1);
+      if (consulta) carregar(consulta, d?.pagina || 1);
     }
   };
 
   const r = d?.resumo;
   const foraDoPeriodo = d ? d.paraAutorizarNoTotal - r.erro.paraAutorizar : 0;
-  const cards = [
-    { k: '', label: 'Todas as notas', qtd: r ? r.autorizadas.qtd + r.canceladas.qtd + r.erro.qtd : 0, valor: null, icone: Scroll, cor: 'text-indigo-600' },
-    { k: 'autorizada', label: 'Autorizadas', qtd: r?.autorizadas.qtd || 0, valor: r?.autorizadas.valor, icone: CheckCircle, cor: 'text-emerald-600' },
-    { k: 'cancelada', label: 'Canceladas', qtd: r?.canceladas.qtd || 0, valor: r?.canceladas.valor, icone: Prohibit, cor: 'text-gray-500' },
-    { k: 'erro', label: 'Com erro', qtd: r?.erro.qtd || 0, valor: null, extra: r?.erro.paraAutorizar ? `${r.erro.paraAutorizar} esperando autorização` : r?.erro.qtd ? 'nenhuma esperando autorização' : null, icone: WarningCircle, cor: 'text-rose-600' },
-  ];
+  const th = 'px-2 py-1.5 text-left font-semibold';
+  const td = 'px-2 py-[3px]';
 
   return (
-    <div className="mx-auto w-full max-w-7xl p-3 lg:p-4">
-      <PageTitle title="Registro Fiscal" subtitle="Todas as notas fiscais emitidas pelo HeadCoach, por loja: autorizadas, canceladas e as que pararam com erro. Baixe os XML e autorize a nota que não saiu." icon={Scroll} iconColor="text-indigo-600" />
+    <div className="w-full flex flex-col items-stretch justify-start py-3 px-2">
+      <PageTitle title="Registro Fiscal" subtitle="Notas fiscais emitidas pelo HeadCoach por loja: autorizadas, canceladas e com erro" icon={Scroll} iconColor="text-indigo-600" />
 
-      {/* filtros */}
-      <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(220px,1.3fr)_150px_150px_130px_minmax(200px,1fr)]">
-          <div>
-            <label className={labelCls}>Loja</label>
-            <SeletorLojas lojas={lojas} escolhidas={empresas} onChange={setEmpresas} />
+      {/* filtros (padrão do projeto) — os dados só carregam ao clicar em Buscar */}
+      <form onSubmit={buscar} className="mb-3 flex flex-col bg-white p-3 rounded-lg shadow-md w-full border border-[#000638]/10" data-filtros>
+        <div className="mb-2">
+          <span className="text-lg font-bold text-[#000638] flex items-center gap-1">
+            <Funnel size={18} weight="bold" />
+            Filtros
+          </span>
+          <span className="text-xs text-gray-500 mt-1">Selecione as empresas, o período e a situação das notas</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(200px,1.4fr)_130px_130px_150px_130px_minmax(170px,1.2fr)_auto] gap-2">
+          <div data-filtro-empresa>
+            {lojas && lojas.length > 0 ? (
+              <FiltroEmpresa empresasSelecionadas={empresasSelecionadas} onSelectEmpresas={setEmpresasSelecionadas} restrictCodes={codigosDasLojas} autoSelectAll />
+            ) : (
+              <>
+                <label className={labelCls}>Empresas</label>
+                <div className={`${inputCls} text-gray-400`}>{lojas ? 'Nenhuma empresa disponível' : 'Carregando empresas...'}</div>
+              </>
+            )}
           </div>
           <div>
-            <label className={labelCls}>De</label>
+            <label className={labelCls}>Data Início</label>
             <input type="date" data-de className={inputCls} value={de} onChange={(e) => setDe(e.target.value)} />
           </div>
           <div>
-            <label className={labelCls}>Até</label>
+            <label className={labelCls}>Data Fim</label>
             <input type="date" data-ate className={inputCls} value={ate} onChange={(e) => setAte(e.target.value)} />
+          </div>
+          <div>
+            <label className={labelCls}>Situação</label>
+            <select data-situacao className={inputCls} value={situacao} onChange={(e) => setSituacao(e.target.value)}>
+              <option value="">Todas</option>
+              <option value="autorizada">Autorizadas</option>
+              <option value="cancelada">Canceladas</option>
+              <option value="erro">Com erro</option>
+            </select>
           </div>
           <div>
             <label className={labelCls}>Tipo</label>
             <select data-modelo className={inputCls} value={modelo} onChange={(e) => setModelo(e.target.value)}>
               <option value="">NF-e e NFC-e</option>
-              <option value="55">Só NF-e</option>
-              <option value="65">Só NFC-e</option>
+              <option value="55">NF-e</option>
+              <option value="65">NFC-e</option>
             </select>
           </div>
           <div>
             <label className={labelCls}>Número, chave, cliente ou transação</label>
-            <div className="relative">
-              <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input data-busca className={`${inputCls} pl-9 pr-8`} value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setBuscaAplicada(busca.trim())} placeholder="ex.: 107, nome ou CPF" />
-              {busca && (
-                <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 hover:bg-gray-100" onClick={() => setBusca('')} title="Limpar">
-                  <X size={13} />
-                </button>
-              )}
-            </div>
+            <input data-busca className={inputCls} value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="ex.: 107, nome ou CPF" />
+          </div>
+          <div className="flex items-end">
+            <button type="submit" data-buscar disabled={carregando || !lojas} className="flex items-center gap-1 bg-[#000638] text-white px-3 py-1 rounded-lg hover:bg-[#fe0000] disabled:opacity-50 disabled:cursor-not-allowed transition-colors h-7 text-xs font-bold shadow-md tracking-wide uppercase">
+              {carregando ? <Spinner size={12} className="animate-spin" /> : <MagnifyingGlass size={12} weight="bold" />}
+              <span>Buscar</span>
+            </button>
           </div>
         </div>
-        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-gray-500">Período:</span>
-          {[
-            ['Hoje', () => periodo(dia(), dia())],
-            ['Este mês', () => periodo(inicioDoMes(), dia())],
-            ['Mês passado', () => { const m = mesPassado(); periodo(m.de, m.ate); }],
-            ['Tudo', () => periodo('', '')],
-          ].map(([rot, fn]) => (
-            <button key={rot} type="button" onClick={fn} className="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:bg-indigo-100 hover:text-indigo-800">
-              {rot}
-            </button>
-          ))}
-          <button
-            type="button"
-            data-baixar-zip
-            onClick={baixarZip}
-            disabled={baixando || !noZip}
-            className={`${btn} ml-auto h-9 bg-[#000638] px-3.5 text-white hover:bg-[#000638]/90`}
-            title="Baixa num arquivo .zip os XML de todas as notas autorizadas e canceladas deste filtro, com uma pasta por loja"
-          >
-            {baixando ? <Spinner size={14} className="animate-spin" /> : <FileArchive size={15} weight="bold" />} {baixando ? 'Montando o arquivo…' : `Baixar todos os XML (${noZip})`}
-          </button>
-        </div>
-      </div>
+      </form>
 
       {aviso && (
-        <div data-aviso className={`mt-3 flex items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-sm ring-1 ${aviso.ok ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-rose-50 text-rose-900 ring-rose-200'}`}>
+        <div data-aviso className={`mb-2 flex items-start justify-between gap-3 rounded-lg px-3 py-2 text-xs ring-1 ${aviso.ok ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-rose-50 text-rose-900 ring-rose-200'}`}>
           <span>{aviso.texto}</span>
           <button type="button" className="rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => setAviso(null)}>
-            <X size={14} />
+            <X size={13} />
           </button>
         </div>
       )}
-      {erro && <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-900 ring-1 ring-rose-200">{erro}</div>}
+      {erro && <div className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-900 ring-1 ring-rose-200" data-erro>{erro}</div>}
       {foraDoPeriodo > 0 && (
-        <div data-fora-do-periodo className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200">
+        <div data-fora-do-periodo className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-900 ring-1 ring-amber-200">
           <span>
             <b>{foraDoPeriodo} nota(s) esperando autorização</b> fora deste período.
           </span>
           <button
             type="button"
-            className={`${btn} bg-amber-600 text-white hover:bg-amber-700`}
+            className={`${btnMini} bg-amber-600 px-2 text-white hover:bg-amber-700`}
             onClick={() => {
-              periodo('', '');
+              setDe('');
+              setAte('');
               setSituacao('erro');
+              buscar(null, { de: '', ate: '', situacao: 'erro' });
             }}
           >
             Ver todas as notas com erro
@@ -376,182 +573,142 @@ export default function HcRegistroFiscal() {
         </div>
       )}
 
-      {/* situação */}
-      <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        {cards.map((c) => {
-          const Icone = c.icone;
-          const ativo = situacao === c.k;
-          return (
-            <button key={c.k || 'todas'} type="button" data-card={c.k || 'todas'} onClick={() => setSituacao(c.k)} className={`rounded-xl border bg-white p-3 text-left shadow-sm transition ${ativo ? 'border-[#000638] ring-2 ring-[#000638]/20' : 'border-gray-200 hover:border-indigo-300'}`}>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                <Icone size={14} weight="fill" className={c.cor} /> {c.label}
-              </div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-[#000638]">{c.qtd}</div>
-              <div className="text-xs text-gray-500">{c.valor != null ? fmtBRL(c.valor) : c.extra || ' '}</div>
-            </button>
-          );
-        })}
-      </div>
+      {!d && !carregando && !erro && (
+        <div className="rounded-lg border border-dashed border-gray-300 bg-white px-3 py-10 text-center text-xs text-gray-500" data-vazio>
+          Escolha os filtros e clique em <b>Buscar</b> para carregar as notas.
+        </div>
+      )}
 
-      {/* por loja */}
-      {d && d.porLoja.length > 1 && (
-        <div className="mt-3 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm" data-por-loja>
-          <div className="border-b border-gray-100 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Por loja · clique para ver só as notas dela</div>
+      {d && (
+        <div className="overflow-hidden rounded-lg border border-[#000638]/10 bg-white shadow-md" data-resultado>
+          {/* topo da tabela: totais, baixar XML e páginas */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-gray-200 px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-600" data-total>
+              <span>
+                <b className="text-[#000638]">{d.total}</b> nota(s) · <b className="text-[#000638]">{fmtBRL(d.valorTotal)}</b>
+              </span>
+              <span className="text-gray-300">|</span>
+              <span data-resumo="autorizada">
+                <b className="text-emerald-700">{r.autorizadas.qtd}</b> autorizadas ({fmtBRL(r.autorizadas.valor)})
+              </span>
+              <span data-resumo="cancelada">
+                <b className="text-gray-600">{r.canceladas.qtd}</b> canceladas ({fmtBRL(r.canceladas.valor)})
+              </span>
+              <span data-resumo="erro">
+                <b className={r.erro.qtd ? 'text-rose-700' : 'text-gray-600'}>{r.erro.qtd}</b> com erro{r.erro.paraAutorizar ? ` (${r.erro.paraAutorizar} para autorizar)` : ''}
+              </span>
+              <span className="text-gray-400">
+                {consulta?.de || consulta?.ate ? `${consulta.de ? fmtDia(consulta.de) : 'início'} a ${consulta.ate ? fmtDia(consulta.ate) : 'hoje'}` : 'todo o histórico'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {carregando && <Spinner size={13} className="animate-spin text-indigo-600" />}
+              <button type="button" data-baixar-zip onClick={baixarZip} disabled={baixando || !noZip} className={`${btnMini} bg-[#000638] px-2 text-white hover:bg-[#fe0000]`} title="Baixa num arquivo .zip os XML das notas autorizadas e canceladas desta busca, com uma pasta por loja">
+                {baixando ? <Spinner size={11} className="animate-spin" /> : <FileArchive size={12} weight="bold" />} {baixando ? 'Montando…' : `Baixar XML (${noZip})`}
+              </button>
+              {d.paginas > 1 && (
+                <div className="flex items-center gap-0.5 text-[11px] text-gray-600">
+                  <button type="button" className="rounded p-0.5 hover:bg-gray-100 disabled:opacity-30" disabled={d.pagina <= 1 || carregando} onClick={() => carregar(consulta, d.pagina - 1)}>
+                    <CaretLeft size={13} />
+                  </button>
+                  {d.pagina} / {d.paginas}
+                  <button type="button" className="rounded p-0.5 hover:bg-gray-100 disabled:opacity-30" disabled={d.pagina >= d.paginas || carregando} onClick={() => carregar(consulta, d.pagina + 1)}>
+                    <CaretRight size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          {/* uma linha por nota, tudo na mesma linha; se não couber, a tabela rola para o lado */}
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-gray-50 text-[10.5px] uppercase tracking-wide text-gray-500">
+            <table className="w-full whitespace-nowrap text-[11px] leading-tight" data-tabela>
+              <thead className="bg-[#000638] text-[10px] uppercase tracking-wide text-white">
                 <tr>
-                  <th className="px-3 py-1.5 text-left">Loja</th>
-                  <th className="px-3 py-1.5 text-right">Autorizadas</th>
-                  <th className="px-3 py-1.5 text-right">Valor autorizado</th>
-                  <th className="px-3 py-1.5 text-right">Canceladas</th>
-                  <th className="px-3 py-1.5 text-right">Valor cancelado</th>
-                  <th className="px-3 py-1.5 text-right">Com erro</th>
+                  <th className={th}>Emp.</th>
+                  <th className={th}>Loja</th>
+                  <th className={th}>Tipo</th>
+                  <th className={`${th} text-right`}>Número</th>
+                  <th className={th}>Série</th>
+                  <th className={th}>Emissão</th>
+                  <th className={th}>Situação</th>
+                  <th className={th}>Cliente</th>
+                  <th className={th}>CPF / CNPJ</th>
+                  <th className={`${th} text-right`}>Valor</th>
+                  <th className={th}>Origem</th>
+                  <th className={`${th} text-right`}>Transação</th>
+                  <th className={th}>Observação</th>
+                  <th className={th}>Chave de acesso</th>
+                  <th className={`${th} sticky right-0 bg-[#000638] text-right`}>Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {d.porLoja.map((l) => (
-                  <tr key={l.empresa} data-resumo-loja={l.empresa} className="cursor-pointer hover:bg-indigo-50/60" onClick={() => setEmpresas([l.empresa])}>
-                    <td className="px-3 py-1.5">
-                      <b className="tabular-nums text-[#000638]">{l.empresa}</b> · {l.nome}
-                    </td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{l.autorizadas.qtd}</td>
-                    <td className="px-3 py-1.5 text-right font-semibold tabular-nums">{fmtBRL(l.autorizadas.valor)}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-gray-500">{l.canceladas.qtd}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums text-gray-500">{fmtBRL(l.canceladas.valor)}</td>
-                    <td className={`px-3 py-1.5 text-right tabular-nums ${l.erro.paraAutorizar ? 'font-bold text-rose-700' : 'text-gray-400'}`}>
-                      {l.erro.qtd}
-                      {l.erro.paraAutorizar ? ` (${l.erro.paraAutorizar} para autorizar)` : ''}
+                {d.notas.map((n) => {
+                  const S = SITUACOES[n.situacao];
+                  const obs = n.situacao === 'erro' ? [n.motivo, n.porQueNao].filter(Boolean).join(' — ') : n.situacao === 'cancelada' ? `cancelada em ${fmtDataHora(n.canceladaEm)}${n.cancelJustificativa ? ` · ${n.cancelJustificativa}` : ''}` : '';
+                  const fundo = n.podeAutorizar ? 'bg-rose-50' : 'bg-white';
+                  return (
+                    <tr key={n.id} data-nota={n.id} data-situacao={n.situacao} onClick={() => setAberta(n.id)} title="Abrir os detalhes da nota" className={`group cursor-pointer hover:bg-indigo-50 ${n.podeAutorizar ? 'bg-rose-50/60' : ''} ${n.situacao === 'cancelada' ? 'text-gray-400' : 'text-gray-800'}`}>
+                      <td className={`${td} font-bold tabular-nums text-[#000638]`}>{n.empresa}</td>
+                      <td className={`${td} max-w-[150px] truncate`}>{n.empresaNome}</td>
+                      <td className={td}>{n.tipo}</td>
+                      <td className={`${td} text-right font-bold tabular-nums`}>{n.numero}</td>
+                      <td className={`${td} tabular-nums`}>{n.serie}</td>
+                      <td className={`${td} tabular-nums`}>{fmtDataHora(n.emissao)}</td>
+                      <td className={td}>
+                        <Chip cls={S.cls}>{S.uma}</Chip>
+                      </td>
+                      <td className={`${td} max-w-[190px] truncate`} title={n.cliente.nome || ''}>
+                        {n.cliente.nome || <span className="text-gray-400">Consumidor não identificado</span>}
+                      </td>
+                      <td className={`${td} tabular-nums`}>{fmtDocumento(n.cliente.documento)}</td>
+                      <td className={`${td} text-right font-semibold tabular-nums ${n.situacao === 'cancelada' ? 'line-through' : ''}`}>{fmtBRL(n.valor)}</td>
+                      <td className={td}>{n.origemNome}</td>
+                      <td className={`${td} text-right tabular-nums`}>{n.vendaId}</td>
+                      <td className={`${td} max-w-[260px] truncate ${n.situacao === 'erro' ? 'text-rose-700' : 'text-gray-500'}`} title={obs} data-motivo={n.situacao === 'erro' ? '' : undefined}>
+                        {obs}
+                      </td>
+                      <td className={`${td} font-mono text-[10px] text-gray-500`}>{n.chave || '—'}</td>
+                      <td className={`${td} sticky right-0 ${fundo} group-hover:bg-indigo-50`} onClick={(e) => e.stopPropagation()}>
+                        <div className="flex justify-end gap-1">
+                          {n.podeAutorizar && (
+                            <button type="button" data-autorizar className={`${btnMini} bg-[#000638] text-white hover:bg-[#fe0000]`} onClick={() => setAutorizar(n)} title="Envia de novo à SEFAZ a nota desta transação, com o mesmo número">
+                              <ArrowsClockwise size={11} weight="bold" /> Autorizar
+                            </button>
+                          )}
+                          {n.temXml && (
+                            <>
+                              <button type="button" data-xml className={`${btnMini} bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100`} onClick={() => baixarXml(n)} disabled={baixandoXml === n.id} title="Baixar o XML desta nota">
+                                {baixandoXml === n.id ? <Spinner size={11} className="animate-spin" /> : <DownloadSimple size={11} weight="bold" />} XML
+                              </button>
+                              <button type="button" className={`${btnMini} bg-gray-100 text-gray-700 hover:bg-gray-200`} onClick={() => imprimir(n)} title="Imprimir a nota">
+                                <Printer size={11} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!d.notas.length && (
+                  <tr>
+                    <td colSpan={15} className="px-3 py-8 text-center text-xs text-gray-400">
+                      Nenhuma nota neste filtro.
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
         </div>
       )}
+      {d && (
+        <p className="mt-1.5 flex items-center gap-1 text-[10.5px] text-gray-400">
+          <CheckCircle size={11} /> Só as notas de produção aparecem aqui. O .zip leva as autorizadas e as canceladas; nota com erro não tem XML válido. Clique na nota para ver os detalhes.
+        </p>
+      )}
 
-      {/* notas */}
-      <div className="mt-3 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-3 py-2">
-          <div className="text-xs text-gray-600" data-total>
-            {carregando && !d ? 'Carregando…' : d ? (
-              <>
-                <b className="text-[#000638]">{d.total}</b> nota(s){situacao ? ` ${SITUACOES[situacao].uma}${d.total === 1 ? '' : 's'}` : ''} · {fmtBRL(d.valorTotal)}
-                {empresas.length ? '' : ' · todas as lojas'}
-                {de || ate ? ` · ${de ? fmtDia(de) : 'início'} a ${ate ? fmtDia(ate) : 'hoje'}` : ' · todo o histórico'}
-              </>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            {carregando && <Spinner size={14} className="animate-spin text-indigo-600" />}
-            {d && d.paginas > 1 && (
-              <div className="flex items-center gap-1 text-xs text-gray-600">
-                <button type="button" className="rounded p-1 hover:bg-gray-100 disabled:opacity-30" disabled={pagina <= 1 || carregando} onClick={() => carregar(pagina - 1)}>
-                  <CaretLeft size={14} />
-                </button>
-                página {pagina} de {d.paginas}
-                <button type="button" className="rounded p-1 hover:bg-gray-100 disabled:opacity-30" disabled={pagina >= d.paginas || carregando} onClick={() => carregar(pagina + 1)}>
-                  <CaretRight size={14} />
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-gray-50 text-[10.5px] uppercase tracking-wide text-gray-500">
-              <tr>
-                <th className="px-3 py-2 text-left">Loja</th>
-                <th className="px-3 py-2 text-left">Nota</th>
-                <th className="px-3 py-2 text-left">Emissão</th>
-                <th className="px-3 py-2 text-left">Cliente</th>
-                <th className="px-3 py-2 text-left">Origem</th>
-                <th className="px-3 py-2 text-right">Valor</th>
-                <th className="px-3 py-2 text-left">Situação</th>
-                <th className="px-3 py-2 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {d?.notas.map((n) => {
-                const S = SITUACOES[n.situacao];
-                return (
-                  <tr key={n.id} data-nota={n.id} data-situacao={n.situacao} className={`align-top ${n.situacao === 'cancelada' ? 'text-gray-400' : ''} ${n.podeAutorizar ? 'bg-rose-50/40' : ''}`}>
-                    <td className="whitespace-nowrap px-3 py-2">
-                      <b className="tabular-nums text-[#000638]">{n.empresa}</b>
-                      <div className="max-w-[150px] truncate text-[10.5px] text-gray-500">{n.empresaNome}</div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <b className={n.situacao === 'cancelada' ? '' : 'text-[#000638]'}>
-                        {n.tipo} {n.numero}/{n.serie}
-                      </b>
-                      <div className="text-[10.5px] text-gray-500">transação nº {n.vendaId}</div>
-                      {n.chave && (
-                        <div className="mt-0.5 flex items-center font-mono text-[10px] text-gray-400" title="Chave de acesso">
-                          <span className="max-w-[230px] truncate">{n.chave}</span>
-                          <button type="button" className="ml-1 rounded p-0.5 hover:bg-gray-100 hover:text-gray-600" title="Copiar a chave" onClick={() => navigator.clipboard?.writeText(n.chave)}>
-                            <Copy size={11} />
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{fmtDataHora(n.emissao)}</td>
-                    <td className="px-3 py-2">
-                      <div className="max-w-[220px] truncate">{n.cliente.nome || 'Consumidor não identificado'}</div>
-                      <div className="text-[10.5px] text-gray-500">{[n.cliente.code, fmtDocumento(n.cliente.documento)].filter(Boolean).join(' · ')}</div>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-gray-600">{n.origemNome}</td>
-                    <td className={`whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums ${n.situacao === 'cancelada' ? 'line-through' : ''}`}>{fmtBRL(n.valor)}</td>
-                    <td className="px-3 py-2">
-                      <Chip cls={S.cls}>{S.uma}</Chip>
-                      {n.situacao === 'erro' && (
-                        <div className="mt-1 max-w-[300px] text-[11px] text-rose-700" data-motivo>
-                          {n.motivo}
-                          {n.porQueNao && <div className="mt-0.5 text-gray-500">{n.porQueNao}</div>}
-                        </div>
-                      )}
-                      {n.situacao === 'cancelada' && (
-                        <div className="mt-1 max-w-[300px] text-[11px] text-gray-500">
-                          em {fmtDataHora(n.canceladaEm)}
-                          {n.cancelJustificativa ? ` · ${n.cancelJustificativa}` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {n.podeAutorizar && (
-                          <button type="button" data-autorizar className={`${btn} bg-[#000638] text-white hover:bg-[#000638]/90`} onClick={() => setAutorizar(n)} title="Envia de novo à SEFAZ a nota desta transação, com o mesmo número">
-                            <ArrowsClockwise size={13} weight="bold" /> Autorizar
-                          </button>
-                        )}
-                        {n.temXml && (
-                          <>
-                            <button type="button" data-xml className={`${btn} bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100`} onClick={() => baixarXml(n)} disabled={baixandoXml === n.id} title="Baixar o XML desta nota">
-                              {baixandoXml === n.id ? <Spinner size={13} className="animate-spin" /> : <DownloadSimple size={13} weight="bold" />} XML
-                            </button>
-                            <button type="button" className={`${btn} bg-gray-100 text-gray-700 hover:bg-gray-200`} onClick={() => imprimirDanfe(n.id, { cancelada: n.situacao === 'cancelada' }).catch((e) => setAviso({ ok: false, texto: e.message }))} title="Imprimir a nota">
-                              <Printer size={13} /> Imprimir
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              {d && !d.notas.length && (
-                <tr>
-                  <td colSpan={8} className="px-3 py-10 text-center text-sm text-gray-400">
-                    Nenhuma nota neste filtro.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <p className="mt-2 text-[11px] text-gray-400">Só as notas de produção aparecem aqui (as de homologação são testes, sem valor fiscal). O .zip leva as autorizadas e as canceladas; nota com erro não tem XML válido.</p>
-
+      {aberta && <DetalheNota id={aberta} versao={versaoDetalhe} onFechar={() => setAberta(null)} onAutorizar={(n) => setAutorizar(n)} onXml={baixarXml} onImprimir={imprimir} />}
       {autorizar && <AutorizarModal nota={autorizar} enviando={enviando} onConfirmar={confirmarAutorizar} onFechar={() => !enviando && setAutorizar(null)} />}
     </div>
   );
