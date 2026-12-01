@@ -18,6 +18,9 @@ const API = '/api/hc/fiscal';
 // padrão dos filtros do projeto (Contas a Receber, Consulta de NFs…)
 const labelCls = 'block text-xs font-semibold mb-0.5 text-[#000638]';
 const inputCls = 'mb-0 border border-[#000638]/30 rounded-lg px-2 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-[#000638] bg-[#f8f9fb] text-[#000638] placeholder:text-gray-400 text-xs';
+// a página nunca fica mais baixa que a lista do filtro de empresas: a área da aba acompanha o conteúdo e,
+// com a página curta (antes de buscar), a lista aberta era cortada na altura (Yago, 01/12/2026)
+const ALTURA_MINIMA = 'max(600px, calc(100vh - 130px))';
 const btnMini = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10px] font-semibold disabled:opacity-50';
 
 const fmtBRL = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -483,7 +486,7 @@ export default function HcRegistroFiscal() {
   const td = 'px-2 py-[3px]';
 
   return (
-    <div className="w-full flex flex-col items-stretch justify-start py-3 px-2">
+    <div className="w-full flex flex-col items-stretch justify-start py-3 px-2" style={{ minHeight: ALTURA_MINIMA }}>
       <PageTitle title="Registro Fiscal" subtitle="Notas fiscais emitidas pelo HeadCoach por loja: autorizadas, canceladas e com erro" icon={Scroll} iconColor="text-indigo-600" />
 
       {/* filtros (padrão do projeto) — os dados só carregam ao clicar em Buscar */}

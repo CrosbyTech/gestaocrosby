@@ -18,6 +18,9 @@ const API = '/api/hc/caixa';
 // padrão dos filtros do projeto
 const labelCls = 'block text-xs font-semibold mb-0.5 text-[#000638]';
 const inputCls = 'mb-0 border border-[#000638]/30 rounded-lg px-2 py-1.5 w-full focus:outline-none focus:ring-2 focus:ring-[#000638] bg-[#f8f9fb] text-[#000638] placeholder:text-gray-400 text-xs';
+// a página nunca fica mais baixa que a lista do filtro de empresas: a área da aba acompanha o conteúdo e,
+// com a página curta (antes de buscar), a lista aberta era cortada na altura (Yago, 01/12/2026)
+const ALTURA_MINIMA = 'max(600px, calc(100vh - 130px))';
 const btnMini = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10px] font-semibold disabled:opacity-50';
 
 const FORMAS = { dinheiro: 'Dinheiro', pix: 'Pix', credito: 'Cartão de crédito', debito: 'Cartão de débito', boleto: 'Boleto', bluecard: 'BlueCard', credito_loja: 'Credev', adiantamento: 'Adiantamento', vale_troca: 'Vale-troca', saldo_bonus: 'Saldo bônus' };
@@ -344,7 +347,7 @@ export default function HcCaixaHistorico() {
   const tdN = 'px-2 py-[3px] text-right tabular-nums';
 
   return (
-    <div className="w-full flex flex-col items-stretch justify-start py-3 px-2">
+    <div className="w-full flex flex-col items-stretch justify-start py-3 px-2" style={{ minHeight: ALTURA_MINIMA }}>
       <PageTitle title="Histórico de Caixa" subtitle="Abertura, saldos, contagem e fechamento dos caixas de qualquer dia, por loja" icon={ClockCounterClockwise} iconColor="text-indigo-600" />
 
       <form onSubmit={buscar} className="mb-3 flex flex-col bg-white p-3 rounded-lg shadow-md w-full border border-[#000638]/10" data-filtros>
