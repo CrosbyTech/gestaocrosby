@@ -193,6 +193,18 @@ function DetalheNota({ id, onFechar, onAutorizar, onXml, onImprimir, versao }) {
                   {d.porQueNao && <div className="mt-0.5 text-gray-600">{d.porQueNao}</div>}
                 </div>
               )}
+              {d.remessa?.situacao === 'pendente' && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-300" data-detalhe-pendente>
+                  <b>PENDENTE DE RECEBIMENTO.</b> A loja de destino{d.remessa.destino ? ` (${d.remessa.destino} · ${d.remessa.destinoNome || d.cliente?.nome || ''})` : ''} ainda não deu entrada desta nota no Recebimento de Transferência
+                  {d.remessa.dias != null ? (d.remessa.dias === 0 ? ' (emitida hoje).' : ` (emitida há ${d.remessa.dias} dia${d.remessa.dias === 1 ? '' : 's'}).`) : '.'}
+                </div>
+              )}
+              {d.remessa?.situacao === 'recebida' && (
+                <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 ring-1 ring-emerald-200">
+                  Recebida pela loja de destino{d.remessa.destino ? ` (${d.remessa.destino}${d.remessa.destinoNome ? ` · ${d.remessa.destinoNome}` : ''})` : ''} em {fmtDataHora(d.remessa.recebidaEm)} por {d.remessa.recebidaPor || '—'}
+                  {d.remessa.divergencia ? ' · com divergência na conferência' : ''}.
+                </div>
+              )}
               {d.deTerceiros && d.entrada && (
                 <div className="rounded-lg bg-purple-50 px-3 py-2 text-xs text-purple-900 ring-1 ring-purple-200" data-detalhe-entrada>
                   <b>Entrada de transferência.</b> Esta é a nota que a loja de origem ({d.entrada.emitente.code ? `${d.entrada.emitente.code} · ` : ''}
@@ -394,6 +406,7 @@ export default function HcRegistroFiscal() {
   const [situacao, setSituacao] = useState(''); // '' = todas
   const [modelo, setModelo] = useState('');
   const [movimento, setMovimento] = useState(''); // '' = entrada e saída
+  const [recebimento, setRecebimento] = useState(''); // '' = todas; pendente = remessa que a loja de destino ainda não recebeu
   const [busca, setBusca] = useState('');
   const [consulta, setConsulta] = useState(null); // o filtro da última busca (paginação, .zip e recarga usam ele)
   const [d, setD] = useState(null);
@@ -426,6 +439,7 @@ export default function HcRegistroFiscal() {
     if (c.situacao) p.set('situacao', c.situacao);
     if (c.modelo) p.set('modelo', c.modelo);
     if (c.movimento) p.set('movimento', c.movimento);
+    if (c.recebimento) p.set('recebimento', c.recebimento);
     if (c.busca) p.set('busca', c.busca);
     for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') p.set(k, v);
     return p.toString();
@@ -459,7 +473,7 @@ export default function HcRegistroFiscal() {
     }
     // todas marcadas = todas as lojas (o servidor entende a lista vazia assim)
     const todas = empresas.length === codigosDasLojas.length;
-    carregar({ empresas: todas ? [] : empresas, de, ate, situacao, modelo, movimento, busca: busca.trim(), ...sobre }, 1);
+    carregar({ empresas: todas ? [] : empresas, de, ate, situacao, modelo, movimento, recebimento, busca: busca.trim(), ...sobre }, 1);
   };
 
   // quantas notas com XML o .zip leva no filtro da busca (as com erro não têm XML válido)
@@ -536,7 +550,7 @@ export default function HcRegistroFiscal() {
           </span>
           <span className="text-xs text-gray-500 mt-1">Selecione as empresas, o período e a situação das notas</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(190px,1.4fr)_125px_125px_130px_130px_125px_minmax(160px,1.2fr)_auto] gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(180px,1.3fr)_122px_122px_122px_122px_178px_118px_minmax(150px,1fr)_auto] gap-2">
           <div data-filtro-empresa>
             {lojas && lojas.length > 0 ? (
               <FiltroEmpresa empresasSelecionadas={empresasSelecionadas} onSelectEmpresas={setEmpresasSelecionadas} restrictCodes={codigosDasLojas} autoSelectAll />
@@ -570,6 +584,14 @@ export default function HcRegistroFiscal() {
               <option value="">Entrada e saída</option>
               <option value="saida">Saída</option>
               <option value="entrada">Entrada</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Recebimento da transferência</label>
+            <select data-recebimento className={inputCls} value={recebimento} onChange={(e) => setRecebimento(e.target.value)} title="Notas de transferência: a loja de destino já deu entrada no Recebimento de Transferência?">
+              <option value="">Todas as notas</option>
+              <option value="pendente">Pendente de recebimento</option>
+              <option value="recebida">Já recebida</option>
             </select>
           </div>
           <div>
@@ -653,6 +675,11 @@ export default function HcRegistroFiscal() {
               <span data-resumo="erro">
                 <b className={r.erro.qtd ? 'text-rose-700' : 'text-gray-600'}>{r.erro.qtd}</b> com erro{r.erro.paraAutorizar ? ` (${r.erro.paraAutorizar} para autorizar)` : ''}
               </span>
+              {r.pendentesRecebimento?.qtd > 0 && (
+                <span data-resumo="pendente-recebimento" className="rounded-full bg-amber-100 px-2 py-px font-semibold text-amber-900 ring-1 ring-amber-300">
+                  {r.pendentesRecebimento.qtd} pendente(s) de recebimento ({fmtBRL(r.pendentesRecebimento.valor)})
+                </span>
+              )}
               <span className="text-gray-400">
                 {consulta?.de || consulta?.ate ? `${consulta.de ? fmtDia(consulta.de) : 'início'} a ${consulta.ate ? fmtDia(consulta.ate) : 'hoje'}` : 'todo o histórico'}
               </span>
@@ -688,6 +715,7 @@ export default function HcRegistroFiscal() {
                   <th className={th}>Série</th>
                   <th className={th}>Emissão</th>
                   <th className={th}>Situação</th>
+                  <th className={th}>Recebimento</th>
                   <th className={th}>Cliente / emitente</th>
                   <th className={th}>CPF / CNPJ</th>
                   <th className={`${th} text-right`}>Valor</th>
@@ -716,6 +744,27 @@ export default function HcRegistroFiscal() {
                       <td className={`${td} tabular-nums`}>{fmtDataHora(n.emissao)}</td>
                       <td className={td}>
                         <Chip cls={S.cls}>{S.uma}</Chip>
+                      </td>
+                      <td className={td} data-recebimento-nota={n.remessa?.situacao || undefined}>
+                        {n.remessa?.situacao === 'pendente' ? (
+                          <span title={`A loja de destino${n.remessa.destino ? ` (${n.remessa.destino})` : ''} ainda não deu entrada no Recebimento de Transferência`}>
+                            <Chip cls="bg-amber-100 text-amber-900 ring-amber-300">PENDENTE DE RECEBIMENTO</Chip>
+                            {n.remessa.destino && (
+                              <span className="ml-1 text-[10.5px] font-semibold text-amber-900">
+                                {n.remessa.destino}
+                                {n.remessa.destinoNome ? ` · ${n.remessa.destinoNome}` : ''}
+                              </span>
+                            )}
+                            {n.remessa.dias != null && <span className={`ml-1 text-[10px] ${n.remessa.dias >= 3 ? 'font-bold text-rose-700' : 'text-gray-500'}`}>{n.remessa.dias === 0 ? 'hoje' : `há ${n.remessa.dias} d`}</span>}
+                          </span>
+                        ) : n.remessa?.situacao === 'recebida' ? (
+                          <span className="text-[10.5px] text-emerald-700" title={`Recebida por ${n.remessa.recebidaPor || '—'}`}>
+                            recebida{n.remessa.destino ? ` na ${n.remessa.destino}` : ''} em {fmtDataHora(n.remessa.recebidaEm)}
+                            {n.remessa.divergencia ? ' · com divergência' : ''}
+                          </span>
+                        ) : (
+                          <span className="text-gray-300">—</span>
+                        )}
                       </td>
                       <td className={`${td} max-w-[190px] truncate`} title={n.cliente.nome || ''}>
                         {n.cliente.nome || <span className="text-gray-400">Consumidor não identificado</span>}
@@ -752,7 +801,7 @@ export default function HcRegistroFiscal() {
                 })}
                 {!d.notas.length && (
                   <tr>
-                    <td colSpan={16} className="px-3 py-8 text-center text-xs text-gray-400">
+                    <td colSpan={17} className="px-3 py-8 text-center text-xs text-gray-400">
                       Nenhuma nota neste filtro.
                     </td>
                   </tr>
