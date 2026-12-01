@@ -1216,6 +1216,14 @@ const headcoach = [
       { name: 'Saldo Cliente', href: '/headcoach/saldos-clientes', icon: Wallet, color: 'text-indigo-600' },
       { name: 'Cancelamento de Transação', href: '/headcoach/cancelamento-transacao', icon: Prohibit, color: 'text-rose-600' },
       { name: 'Liberação de Desconto', href: '/headcoach/liberacao-desconto', icon: Percent, color: 'text-indigo-600' },
+      // Fiscal (Yago, 01/12/2026): todas as notas do HeadCoach por loja, XML em .zip e autorizar a nota que deu erro
+      {
+        name: 'Fiscal',
+        href: '#',
+        icon: FileText,
+        color: 'text-indigo-600',
+        children: [{ name: 'Registro Fiscal', href: '/headcoach/registro-fiscal', icon: FileText, color: 'text-indigo-600' }],
+      },
     ],
   },
   {

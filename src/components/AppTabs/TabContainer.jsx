@@ -27,6 +27,7 @@ const PAGE_COMPONENTS = {
   '/headcoach/saldos-clientes': lazy(() => import('../../pages/HcSaldosClientes')),
   '/headcoach/cancelamento-transacao': lazy(() => import('../../pages/CancelamentoTransacao')),
   '/headcoach/liberacao-desconto': lazy(() => import('../../pages/LiberacaoDesconto')),
+  '/headcoach/registro-fiscal': lazy(() => import('../../pages/HcRegistroFiscal')),
   '/expedicao/pedidos-venda': lazy(() => import('../../pages/PedidosVenda')),
   '/expedicao/faturamento': FaturamentoPedido,
   '/transferencias-mercadoria': lazy(() => import('../../pages/TransferenciasMercadoria')),

@@ -33,6 +33,7 @@ const TABBED_PAGES = {
   '/headcoach/saldos-clientes': { label: 'Saldo Cliente', ...HC },
   '/headcoach/cancelamento-transacao': { label: 'Cancelamento de Transação', ...HC },
   '/headcoach/liberacao-desconto': { label: 'Liberação de Desconto', ...HC },
+  '/headcoach/registro-fiscal': { label: 'Registro Fiscal', ...HC },
   '/expedicao/pedidos-venda': { label: 'Pedido de Venda', ...HC },
   '/expedicao/faturamento': { label: 'Faturamento', ...HC, guardaUrl: true, naoDescartar: true },
   '/transferencias-mercadoria': { label: 'Transferências', ...HC },
