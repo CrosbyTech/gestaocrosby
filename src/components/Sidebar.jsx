@@ -1202,7 +1202,19 @@ const headcoach = [
     icon: Money,
     color: 'text-indigo-600',
     children: [
-      { name: 'Contas a Receber HeadCoach', href: '/headcoach/contas-receber', icon: HandCoins, color: 'text-indigo-600' },
+      // Contas a Receber num grupo só (Yago, 02/12/2026): consulta, saldo do cliente, liberação de desconto e limite de clientes
+      {
+        name: 'Contas a Receber',
+        href: '#',
+        icon: HandCoins,
+        color: 'text-indigo-600',
+        children: [
+          { name: 'Consulta', href: '/headcoach/contas-receber', icon: HandCoins, color: 'text-indigo-600' },
+          { name: 'Saldo Cliente', href: '/headcoach/saldos-clientes', icon: Wallet, color: 'text-indigo-600' },
+          { name: 'Liberação de Desconto', href: '/headcoach/liberacao-desconto', icon: Percent, color: 'text-indigo-600' },
+          { name: 'Limite de Clientes', href: '/headcoach/limite-clientes', icon: LockKey, color: 'text-indigo-600' },
+        ],
+      },
       // Contas a Pagar do HeadCoach num grupo só (Yago, 26/11/2026): liberação, consulta e as contas fixas das lojas
       {
         name: 'Contas a Pagar',
@@ -1215,9 +1227,7 @@ const headcoach = [
           { name: 'Contas Fixas das Lojas', href: '/headcoach/contas-fixas-lojas', icon: Storefront, color: 'text-indigo-600' },
         ],
       },
-      { name: 'Saldo Cliente', href: '/headcoach/saldos-clientes', icon: Wallet, color: 'text-indigo-600' },
       { name: 'Cancelamento de Transação', href: '/headcoach/cancelamento-transacao', icon: Prohibit, color: 'text-rose-600' },
-      { name: 'Liberação de Desconto', href: '/headcoach/liberacao-desconto', icon: Percent, color: 'text-indigo-600' },
       // Fiscal (Yago, 01/12/2026): todas as notas do HeadCoach por loja, XML em .zip e autorizar a nota que deu erro
       {
         name: 'Fiscal',

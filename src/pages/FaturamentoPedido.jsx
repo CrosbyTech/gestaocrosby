@@ -2390,6 +2390,21 @@ const FaturamentoPedido = ({ origem = 'pedidos' }) => {
       vivo = false;
     };
   }, [customer?.code]);
+  // LIMITE DE CLIENTES (Yago, 02/12/2026): limite de compra em boleto do cliente, quando o financeiro travou
+  // (HeadCoach › Financeiro › Contas a Receber › Limite de Clientes). O servidor confere de novo ao faturar.
+  const [limiteCliente, setLimiteCliente] = useState(null);
+  useEffect(() => {
+    setLimiteCliente(null);
+    if (!customer?.code) return undefined;
+    let vivo = true;
+    fetch(`${API}/limite-cliente/${customer.code}`)
+      .then((r) => r.json())
+      .then((j) => vivo && setLimiteCliente(j?.success ? j.data : null))
+      .catch(() => vivo && setLimiteCliente(null));
+    return () => {
+      vivo = false;
+    };
+  }, [customer?.code]);
   const saldoInfo = useCallback(
     (forma) => {
       const campo = CAMPO_SALDO[forma];
@@ -3051,6 +3066,11 @@ const FaturamentoPedido = ({ origem = 'pedidos' }) => {
     else if (usoBonus > (bonus.total || 0) + 0.005) pendencias.push(`Saldo bônus usado (${fmtBRL(usoBonus)}) é maior que o saldo do cliente (${fmtBRL(bonus.total || 0)}).`);
   }
   if (!bonificacao && pBoleto && parcelasBoleto.some((_, i) => !/^\d{4}-\d{2}-\d{2}$/.test(vencimentos[i] || ''))) pendencias.push('Informe o vencimento de cada parcela do boleto.');
+  // boleto acima do limite travado do cliente: não fatura (o servidor recusa também)
+  if (!bonificacao && pBoleto && limiteCliente?.travado && round2(Number(limiteCliente.emAberto || 0) + Number(pBoleto.valor || 0)) > Number(limiteCliente.limite || 0) + 0.005)
+    pendencias.push(
+      `Limite do cliente: ${fmtBRL(limiteCliente.limite)} para boleto, com ${fmtBRL(limiteCliente.emAberto)} já em aberto. Este boleto (${fmtBRL(pBoleto.valor)}) passa do limite em ${fmtBRL(round2(Number(limiteCliente.emAberto || 0) + Number(pBoleto.valor || 0) - Number(limiteCliente.limite || 0)))}. Peça ao financeiro para ajustar o limite ou troque a forma de pagamento.`,
+    );
   if (precisaConfirmar && !confirmaDuplicar) pendencias.push('Confirme o aviso de lançamento já existente.');
   const podeFaturar = !posting && !resultado && pendencias.length === 0;
 
