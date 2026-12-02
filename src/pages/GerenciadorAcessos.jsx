@@ -730,6 +730,9 @@ const AVAILABLE_PAGES = [
   { path: '/admin/fiscal-pdv', name: 'Fiscal PDV', category: 'Administração' },
   { path: '/admin/integracao-erp', name: 'Integração ERP', category: 'Administração' },
   { path: '/admin/conferencia-erp', name: 'Conferência ERP', category: 'Administração' },
+
+  // ─── Crosby 360 (sistema externo: o login dele confere esta permissão) ───
+  { path: '/crosby-360', name: 'Crosby 360', category: 'Crosby 360' },
 ];
 
 // Hierarquia espelhando o sidebar: estas categorias aparecem DENTRO do bloco
