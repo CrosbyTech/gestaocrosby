@@ -41,13 +41,15 @@ const parcelasBluecard = (valor, n) => {
   const primeira = round2(valor - vn * (n - 1));
   return Math.abs(primeira - vn) < 0.005 ? `${n}x de ${fmtBRL(vn)}` : `${n}x: 1ª de ${fmtBRL(primeira)} + ${n - 1} de ${fmtBRL(vn)}`;
 };
-// vencimentos das parcelas do BlueCard: mesmo dia do mês, a 1ª um mês depois da compra
-const vencimentoBluecard = (n) => {
-  const h = new Date();
-  const alvo = new Date(h.getFullYear(), h.getMonth() + n, 1);
-  const ultimo = new Date(alvo.getFullYear(), alvo.getMonth() + 1, 0).getDate();
-  alvo.setDate(Math.min(h.getDate(), ultimo));
-  return alvo.toLocaleDateString('pt-BR');
+// vencimentos das parcelas do BlueCard: SEMPRE no dia 7 (Yago, 02/12/2026 — regra do contrato e do
+// aplicativo): compra até o dia 24 → 1ª no dia 7 do mês seguinte; do dia 25 em diante → no mês depois
+// desse; as demais, no dia 7 dos meses seguintes. A mesma regra está no servidor
+// (apigestaocrosby/utils/bluecardVencimento.js) — é ela que grava o contas a receber.
+const BLUECARD_DIA_VENCIMENTO = 7;
+const BLUECARD_DIA_FECHAMENTO = 25;
+const vencimentoBluecard = (n, hoje = new Date()) => {
+  const pulo = (hoje.getDate() >= BLUECARD_DIA_FECHAMENTO ? 2 : 1) + (Math.max(1, Number(n) || 1) - 1);
+  return new Date(hoje.getFullYear(), hoje.getMonth() + pulo, BLUECARD_DIA_VENCIMENTO).toLocaleDateString('pt-BR');
 };
 // forma → saldo do cliente que ela consome
 const SALDO_DA_FORMA = { credito_loja: 'credev', adiantamento: 'adiantamento' };
